@@ -85,3 +85,13 @@ func TestPercentileTable(t *testing.T) {
 		})
 	}
 }
+func TestArpSlowMACIsFoundAndTimedOut(t *testing.T) {
+	ip := netip.MustParseAddr("10.0.0.1")
+	r := ArpWith(context.Background(), []netip.Addr{ip}, nil, 1, 1, time.Millisecond, func(context.Context, netip.Addr) (string, error) {
+		time.Sleep(3 * time.Millisecond)
+		return "00:11:22:33:44:55", nil
+	})
+	if r.Found != 1 || r.Timeouts != 1 {
+		t.Fatalf("run=%+v", r)
+	}
+}
