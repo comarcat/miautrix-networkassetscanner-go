@@ -111,6 +111,7 @@ type BenchArpReport struct {
 	Addresses int
 	Baseline  int
 	Options   BenchOptions
+	Errors    []Error
 	Runs      []BenchArpRun
 }
 type BenchOptions struct {
@@ -142,6 +143,7 @@ type BenchRateReport struct {
 	Options   BenchOptions
 	Security  *Security
 	Runs      []BenchRateRun
+	Errors    []Error
 	Events    []BenchEvent
 }
 type BenchRateRun struct {
@@ -168,7 +170,7 @@ type Security struct {
 	DefenderVersion  string
 	EngineVersion    string
 	SignatureVersion string
-	Realtime         bool
+	Realtime         *bool
 }
 type VersionReport struct {
 	Tool    string

@@ -148,6 +148,7 @@ type arpJSON struct {
 	Addresses int             `json:"addresses"`
 	Baseline  int             `json:"baseline"`
 	Options   benchOptsJSON   `json:"options"`
+	Errors    []errJSON       `json:"errors,omitempty"`
 	Runs      []arpRunJSON    `json:"runs,omitempty"`
 }
 type securityJSON struct {
@@ -182,6 +183,7 @@ type rateJSON struct {
 	Targets   string          `json:"targets"`
 	Addresses int             `json:"addresses"`
 	Options   benchOptsJSON   `json:"options"`
+	Errors    []errJSON       `json:"errors,omitempty"`
 	Security  *securityJSON   `json:"security,omitempty"`
 	Runs      []rateRunJSON   `json:"runs,omitempty"`
 	Events    []eventJSON     `json:"events,omitempty"`
@@ -272,17 +274,17 @@ func neighborsView(d model.NeighborsReport) any {
 	return v
 }
 func arpView(d model.BenchArpReport) any {
-	v := arpJSON{docJSON: base(d.Document, d.Host), Kind: d.Kind, Target: d.Target, Addresses: d.Addresses, Baseline: d.Baseline, Options: boptions(d.Options)}
+	v := arpJSON{docJSON: base(d.Document, d.Host), Kind: d.Kind, Target: d.Target, Addresses: d.Addresses, Baseline: d.Baseline, Options: boptions(d.Options), Errors: errorsView(d.Errors)}
 	for _, x := range d.Runs {
 		v.Runs = append(v.Runs, arpRunJSON{x.Concurrency, x.Repeat, x.DurationMs, x.Found, x.MissedBaseline, x.Timeouts, round(x.AvgCallMs, 1), round(x.P95CallMs, 1)})
 	}
 	return v
 }
 func rateView(d model.BenchRateReport) any {
-	v := rateJSON{docJSON: base(d.Document, d.Host), Kind: d.Kind, Targets: d.Targets, Addresses: d.Addresses, Options: boptions(d.Options)}
+	v := rateJSON{docJSON: base(d.Document, d.Host), Kind: d.Kind, Targets: d.Targets, Addresses: d.Addresses, Options: boptions(d.Options), Errors: errorsView(d.Errors)}
 	if d.Security != nil {
 		q := d.Security
-		v.Security = &securityJSON{q.DefenderVersion, q.EngineVersion, q.SignatureVersion, &q.Realtime}
+		v.Security = &securityJSON{q.DefenderVersion, q.EngineVersion, q.SignatureVersion, q.Realtime}
 	}
 	for _, x := range d.Runs {
 		v.Runs = append(v.Runs, rateRunJSON{x.Method, x.Rate, x.Ports, x.Sent, x.Answered, x.Open, x.Refused, x.DurationMs, round(x.ActualRate, 1), x.Events})
@@ -568,7 +570,11 @@ func Redact(doc any) (any, error) {
 		}
 		v.Options.Redacted = true
 		v.Host.User = "redacted"
-		v.Targets = "range1"
+		parts := strings.Split(v.Targets, ",")
+		for i := range parts {
+			parts[i] = fmt.Sprintf("range%d", i+1)
+		}
+		v.Targets = strings.Join(parts, ",")
 		for i := range v.Events {
 			v.Events[i].Message = ""
 		}
@@ -720,12 +726,15 @@ func writeXML(w io.Writer, doc any) error {
 	case *model.BenchArpReport:
 		p := hdr(d.Document, d.Host)
 		p = append(p, "kind", string(d.Kind), "target", d.Target, "addresses", strconv.Itoa(d.Addresses), "baseline", strconv.Itoa(d.Baseline), "concurrencyLevels", list(d.Options.ConcurrencyLevels), "repeat", strconv.Itoa(d.Options.Repeat), "timeoutMs", strconv.FormatInt(d.Options.TimeoutMs, 10), "redacted", strconv.FormatBool(d.Options.Redacted))
-		if len(d.Runs) == 0 {
+		if len(d.Runs) == 0 && len(d.Errors) == 0 {
 			noChildrenClose(0, "bench", p)
 		} else {
 			open(0, "bench", p...)
 			for _, x := range d.Runs {
 				empty(1, "run", "concurrency", strconv.Itoa(x.Concurrency), "repeat", strconv.Itoa(x.Repeat), "durationMs", strconv.FormatInt(x.DurationMs, 10), "found", strconv.Itoa(x.Found), "missedBaseline", strconv.Itoa(x.MissedBaseline), "timeouts", strconv.Itoa(x.Timeouts), "avgCallMs", strconv.FormatFloat(round(x.AvgCallMs, 1), 'f', -1, 64), "p95CallMs", strconv.FormatFloat(round(x.P95CallMs, 1), 'f', -1, 64))
+			}
+			for _, x := range d.Errors {
+				empty(1, "error", "scope", string(x.Scope), "target", x.Target, "method", x.Method, "message", x.Message)
 			}
 			close(0, "bench")
 		}
@@ -733,9 +742,12 @@ func writeXML(w io.Writer, doc any) error {
 		p := hdr(d.Document, d.Host)
 		p = append(p, "kind", string(d.Kind), "targets", d.Targets, "addresses", strconv.Itoa(d.Addresses), "methods", list(d.Options.Methods), "rates", list(d.Options.Rates), "ports", list(d.Options.Ports), "timeoutMs", strconv.FormatInt(d.Options.TimeoutMs, 10), "events", strconv.FormatBool(d.Options.Events), "redacted", strconv.FormatBool(d.Options.Redacted))
 		if d.Security != nil {
-			p = append(p, "defenderVersion", d.Security.DefenderVersion, "engineVersion", d.Security.EngineVersion, "signatureVersion", d.Security.SignatureVersion, "realtime", strconv.FormatBool(d.Security.Realtime))
+			p = append(p, "defenderVersion", d.Security.DefenderVersion, "engineVersion", d.Security.EngineVersion, "signatureVersion", d.Security.SignatureVersion)
+			if d.Security.Realtime != nil {
+				p = append(p, "realtime", strconv.FormatBool(*d.Security.Realtime))
+			}
 		}
-		if len(d.Runs) == 0 && len(d.Events) == 0 {
+		if len(d.Runs) == 0 && len(d.Events) == 0 && len(d.Errors) == 0 {
 			noChildrenClose(0, "bench", p)
 		} else {
 			open(0, "bench", p...)
@@ -744,6 +756,9 @@ func writeXML(w io.Writer, doc any) error {
 			}
 			for _, x := range d.Events {
 				empty(1, "event", "run", strconv.Itoa(x.Run), "time", stamp(x.Time), "id", strconv.Itoa(x.ID), "level", x.Level, "provider", x.Provider, "message", x.Message)
+			}
+			for _, x := range d.Errors {
+				empty(1, "error", "scope", string(x.Scope), "target", x.Target, "method", x.Method, "message", x.Message)
 			}
 			close(0, "bench")
 		}

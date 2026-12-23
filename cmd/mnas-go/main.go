@@ -103,7 +103,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		return 2
 	}
 	var out outputFlags
-	if cmd == "version" || cmd == "interfaces" || cmd == "neighbors" || cmd == "scan" {
+	if cmd == "version" || cmd == "interfaces" || cmd == "neighbors" || cmd == "scan" || cmd == "bench" {
 		out = addOutputFlags(fs)
 	}
 	var iface *string
@@ -114,6 +114,22 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	var timeout *string
 	var threshold *float64
 	var all, allowLoopback *bool
+	var benchKind string
+	var bConcurrency, bRates, bPorts, bMethods, bTimeout, bCooldown *string
+	var bRepeat *int
+	var bEvents *bool
+	if cmd == "bench" {
+		bConcurrency = fs.String("concurrency", "8,16,32,64,128", "ARP concurrency levels")
+		bRepeat = fs.Int("repeat", 1, "ARP repeat count")
+		bRates = fs.String("rates", "100,200,500", "probes per second")
+		bPorts = fs.String("ports", "22,80,443,445,3389", "TCP ports")
+		bMethods = fs.String("methods", "icmp,tcp", "probe methods")
+		bTimeout = fs.String("timeout", "1s", "probe timeout")
+		bCooldown = fs.String("cooldown", "10s", "pause between runs")
+		bEvents = fs.Bool("events", true, "collect Defender events")
+		redact = fs.Bool("redact", false, "redact identifying values")
+		allowLoopback = fs.Bool("dev-allow-loopback", false, "allow loopback targets")
+	}
 	if cmd == "neighbors" || cmd == "interfaces" {
 		if cmd == "neighbors" {
 			iface = fs.String("interface", "", "interface name or index")
@@ -139,6 +155,12 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	parseArgs := args[1:]
 	if cmd == "scan" {
 		parseArgs = moveScanFlags(parseArgs)
+	} else if cmd == "bench" {
+		if len(parseArgs) > 0 {
+			benchKind = parseArgs[0]
+			parseArgs = parseArgs[1:]
+		}
+		parseArgs = moveBenchFlags(parseArgs)
 	}
 	if err := fs.Parse(parseArgs); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
@@ -149,7 +171,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		usage(stderr, commandUsage(cmd))
 		return 2
 	}
-	if fs.NArg() != 0 && cmd != "scan" {
+	if fs.NArg() != 0 && cmd != "scan" && cmd != "bench" {
 		fmt.Fprintln(stderr, "unexpected arguments")
 		usage(stderr, commandUsage(cmd))
 		return 2
@@ -199,6 +221,19 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		doc, e = app.Neighbors(ctx, *iface, *ouiNeighbor)
 	case "scan":
 		doc, e = app.Scan(ctx, app.ScanOptions{Targets: fs.Args(), TargetsFile: *targetsFile, Exclude: *exclude, Methods: *methods, Ports: *ports, Rate: *rate, Concurrency: *concurrency, Timeout: *timeout, Retries: *retries, OUIFile: *oui, RefusalThreshold: *threshold, All: *all, Redact: *redact, AllowLoopback: *allowLoopback})
+	case "bench":
+		if benchKind != "arp" && benchKind != "rate" {
+			fmt.Fprintln(stderr, "bench requires arp or rate")
+			return 2
+		}
+		if len(fs.Args()) == 0 {
+			fmt.Fprintln(stderr, "bench requires targets")
+			return 2
+		}
+		if benchKind == "arp" && !wasSet(fs, "cooldown") {
+			*bCooldown = "5s"
+		}
+		doc, e = app.Bench(ctx, app.BenchOptions{Kind: benchKind, Targets: fs.Args(), Concurrency: *bConcurrency, Repeat: *bRepeat, Rates: *bRates, Ports: *bPorts, Methods: *bMethods, Timeout: *bTimeout, Cooldown: *bCooldown, Events: *bEvents, Redact: *redact, AllowLoopback: *allowLoopback})
 	default:
 		fmt.Fprintln(stderr, "not implemented yet")
 		return 1
@@ -275,7 +310,33 @@ func commandUsage(c string) string {
 		return "mnas-go neighbors [--interface name|index] [--oui-file path] [--format json|xml] [--out path] [--redact]"
 	case "scan":
 		return "mnas-go scan <targets...> [--targets-file path] [--exclude targets] [--methods list] [--ports list] [--rate n] [--concurrency n] [--timeout duration] [--retries n] [--oui-file path] [--refusal-threshold n] [--all] [--redact] [--format json|xml] [--out path]"
+	case "bench":
+		return "mnas-go bench <arp <cidr>|rate <targets...>> [--concurrency list] [--repeat n] [--rates list] [--ports list] [--methods list] [--timeout duration] [--cooldown duration] [--events] [--redact] [--format json|xml] [--out path]"
 	default:
 		return "mnas-go <command> [arguments] [flags]"
 	}
+}
+func moveBenchFlags(args []string) []string {
+	bools := map[string]bool{"events": true, "redact": true, "dev-allow-loopback": true}
+	known := map[string]bool{"format": true, "out": true, "concurrency": true, "repeat": true, "rates": true, "ports": true, "methods": true, "timeout": true, "cooldown": true, "events": true, "redact": true, "dev-allow-loopback": true}
+	var flags, pos []string
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		if !strings.HasPrefix(a, "-") {
+			pos = append(pos, a)
+			continue
+		}
+		name := strings.TrimLeft(a, "-")
+		name, _, _ = strings.Cut(name, "=")
+		if !known[name] {
+			pos = append(pos, a)
+			continue
+		}
+		flags = append(flags, a)
+		if !strings.Contains(a, "=") && !bools[name] && i+1 < len(args) {
+			i++
+			flags = append(flags, args[i])
+		}
+	}
+	return append(flags, pos...)
 }
