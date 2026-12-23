@@ -97,6 +97,24 @@ func ARP(ctx context.Context, ip netip.Addr, timeout time.Duration, l Limiter) (
 		return "", nil
 	}
 }
+
+// SendARPSync holds the caller's worker slot until the native SendARP call returns.
+func SendARPSync(ip netip.Addr) (string, error) {
+	if !ip.Is4() {
+		return "", nil
+	}
+	addr := ip.As4()
+	var mac [6]byte
+	size := uint32(len(mac))
+	r1, _, _ := iphlpapi.NewProc("SendARP").Call(uintptr(binary.LittleEndian.Uint32(addr[:])), 0, uintptr(unsafe.Pointer(&mac[0])), uintptr(unsafe.Pointer(&size)))
+	if r1 != 0 {
+		return "", ErrNoReply
+	}
+	if size != uint32(len(mac)) {
+		return "", nil
+	}
+	return fmt.Sprintf("%02x:%02x:%02x:%02x:%02x:%02x", mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]), nil
+}
 func icmpEcho(ctx context.Context, ip netip.Addr, timeout time.Duration) (time.Duration, bool, error) {
 	create := iphlpapi.NewProc("IcmpCreateFile")
 	send := iphlpapi.NewProc("IcmpSendEcho")

@@ -192,3 +192,55 @@ func TestVersionHelp(t *testing.T) {
 		t.Fatalf("code=%d stdout=%q stderr=%q", code, out.String(), stderr.String())
 	}
 }
+func TestBenchValidationExitCodes(t *testing.T) {
+	cases := []struct {
+		name string
+		args []string
+	}{{"empty rates", []string{"bench", "rate", "127.0.0.1", "--dev-allow-loopback", "--rates", ""}}, {"duplicate rates", []string{"bench", "rate", "127.0.0.1", "--dev-allow-loopback", "--rates", "100,100"}}, {"empty tcp ports", []string{"bench", "rate", "127.0.0.1", "--dev-allow-loopback", "--methods", "tcp", "--ports", ""}}}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var out, stderr bytes.Buffer
+			if code := run(context.Background(), tc.args, &out, &stderr); code != 2 {
+				t.Fatalf("exit=%d stdout=%s stderr=%s", code, out.String(), stderr.String())
+			}
+		})
+	}
+}
+func TestCancelledBenchWritesInterruptedDocument(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	var out, stderr bytes.Buffer
+	code := run(ctx, []string{"bench", "rate", "127.0.0.1", "--dev-allow-loopback", "--rates", "100", "--methods", "icmp", "--cooldown", "0s"}, &out, &stderr)
+	if code != 1 {
+		t.Fatalf("exit=%d, stderr=%s", code, stderr.String())
+	}
+	var doc struct {
+		Errors []struct{ Scope, Message string } `json:"errors"`
+	}
+	if e := json.Unmarshal(out.Bytes(), &doc); e != nil {
+		t.Fatalf("output=%s err=%v", out.String(), e)
+	}
+	if len(doc.Errors) == 0 || doc.Errors[len(doc.Errors)-1].Scope != "global" || doc.Errors[len(doc.Errors)-1].Message != "interrupted" {
+		t.Fatalf("errors=%+v", doc.Errors)
+	}
+}
+func TestBenchARPUnsupportedExitCode(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("non-Windows behavior")
+	}
+	var out, stderr bytes.Buffer
+	code := run(context.Background(), []string{"bench", "arp", "invalid"}, &out, &stderr)
+	if code != 2 || !bytes.Contains(stderr.Bytes(), []byte("bench arp needs Windows")) {
+		t.Fatalf("code=%d stdout=%s stderr=%s", code, out.String(), stderr.String())
+	}
+}
+func TestBenchARPRoutedRangeExitCode(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("Windows routing check")
+	}
+	var out, stderr bytes.Buffer
+	code := run(context.Background(), []string{"bench", "arp", "10.11.1.0/24", "--concurrency", "8", "--cooldown", "0s"}, &out, &stderr)
+	if code != 2 || !bytes.Contains(stderr.Bytes(), []byte("on-link")) {
+		t.Fatalf("code=%d stdout=%s stderr=%s", code, out.String(), stderr.String())
+	}
+}

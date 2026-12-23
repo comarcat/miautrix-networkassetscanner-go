@@ -125,7 +125,7 @@ JSON: `"kind": "arp", "target", "addresses", "baseline", "options": { "concurren
 ## `bench rate`
 
 ```xml
-<bench kind="rate" targets="10.0.20.0/24" addresses="254" ... os="windows" defenderVersion="4.18.25010.11" engineVersion="1.1.25010.1" signatureVersion="1.423.12.0" realtime="true" ...>
+<bench kind="rate" targets="10.0.20.0/24" addresses="254" ... os="windows" defenderVersion="4.18.25010.11" engineVersion="1.1.25010.1" signatureVersion="1.423.12.0" realtime="true|false|unknown" ...>
   <run method="icmp" rate="100" sent="254" answered="12" durationMs="2600" actualRate="97.7" events="0"/>
   <run method="tcp" rate="500" ports="22,80,443" sent="762" open="9" refused="30" durationMs="1600" actualRate="476.2" events="1"/>
   <event run="2" time="2026-12-23T03:01:02.000Z" id="1116" level="warning" provider="Microsoft-Windows-Windows Defender" message="..."/>
@@ -133,6 +133,8 @@ JSON: `"kind": "arp", "target", "addresses", "baseline", "options": { "concurren
 ```
 
 JSON: `"kind": "rate", "targets", "addresses", "options": { "methods": ["icmp","tcp"], "rates": [100,200,500], "ports": [22,80,443], "timeoutMs": 1000, "events": true, "redacted": false }, "security": { "defenderVersion", "engineVersion", "signatureVersion", "realtime" }, "runs": [{ "method", "rate", "ports", "sent", "answered", "open", "refused", "durationMs", "actualRate", "events" }], "events": [{ "run", "time", "id", "level", "provider", "message" }]`. `run` in an event is the 1-based index of the run it fell in. In XML the options are root attributes (`methods="icmp,tcp" rates="100,200,500" ports="22,80,443" timeoutMs="1000" events="true" redacted="false"`).
+
+`durationMs` is the total wall-clock duration of a run, including probe waits. `actualRate` is the number of successfully sent probes divided by the elapsed time between the first and last send timestamps, rounded to one decimal place. ICMP runs omit the `ports` field.
 
 ## `version`
 
@@ -156,3 +158,4 @@ JSON: `"kind": "rate", "targets", "addresses", "options": { "methods": ["icmp","
 | Error `message` | kept, with every known IP and host name replaced by its placeholder |
 
 Vendor, type, ports, counts and timings are kept.
+Realtime is a string with values `true`, `false` or `unknown`; `unknown` means Windows did not expose a reliable registry state.

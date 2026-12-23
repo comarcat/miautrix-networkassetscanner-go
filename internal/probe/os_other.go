@@ -22,6 +22,7 @@ func isRefused(err error) bool {
 func ARP(context.Context, netip.Addr, time.Duration, Limiter) (string, error) {
 	return "", ErrNotSupported
 }
+func SendARPSync(netip.Addr) (string, error) { return "", ErrNotSupported }
 func icmpEcho(ctx context.Context, ip netip.Addr, timeout time.Duration) (time.Duration, bool, error) {
 	conn, err := icmp.ListenPacket("udp4", "0.0.0.0")
 	if err != nil {

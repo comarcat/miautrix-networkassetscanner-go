@@ -11,6 +11,7 @@ import (
 )
 
 var ErrNotSupported = errors.New("probe not supported on this OS")
+var ErrNoReply = errors.New("probe received no reply")
 
 type Limiter interface{ Wait(context.Context) error }
 type Probes struct {
@@ -40,6 +41,9 @@ func TCP(ctx context.Context, ip netip.Addr, port int, timeout time.Duration, l 
 	if err == nil {
 		_ = c.Close()
 		return true, false, nil
+	}
+	if ctx.Err() != nil {
+		return false, false, ctx.Err()
 	}
 	if isRefused(err) {
 		return false, true, nil
