@@ -1,0 +1,4 @@
+<bench tool="mnas-go" version="0.1.0" command="scan" startedAt="2026-12-23T02:54:18.123Z" completedAt="2026-12-23T02:54:19.123Z" durationMs="1000" os="linux" osVersion="6.1" arch="amd64" user="redacted" elevated="false" restrictedSid="false" service="false" kind="rate" targets="range1" addresses="0" methods="icmp" rates="100" timeoutMs="0" events="true" redacted="true">
+  <run method="icmp" rate="100" sent="0" answered="0" open="0" refused="0" durationMs="0" actualRate="0" events="0"/>
+  <event run="1" time="2026-12-23T02:54:18.123Z" id="42" level="warning"/>
+</bench>

@@ -1,0 +1,7 @@
+{
+  "tool": "mnas-go",
+  "version": "0.1.0",
+  "os": "linux",
+  "arch": "amd64",
+  "go": "go1.27.5"
+}

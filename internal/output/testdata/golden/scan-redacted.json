@@ -1,0 +1,81 @@
+{
+  "tool": "mnas-go",
+  "version": "0.1.0",
+  "command": "scan",
+  "startedAt": "2026-12-23T02:54:18.123Z",
+  "completedAt": "2026-12-23T02:54:19.123Z",
+  "durationMs": 1000,
+  "host": {
+    "os": "linux",
+    "osVersion": "6.1",
+    "arch": "amd64",
+    "user": "redacted",
+    "elevated": false,
+    "restrictedSid": false,
+    "service": false
+  },
+  "options": {
+    "methods": [
+      "arp",
+      "icmp"
+    ],
+    "ports": [
+      22,
+      80
+    ],
+    "rate": 100,
+    "concurrency": 4,
+    "timeoutMs": 1000,
+    "refusalThreshold": 0.8,
+    "redacted": true
+  },
+  "excluded": [
+    "r0.h1"
+  ],
+  "ranges": [
+    {
+      "target": "range1",
+      "interface": "if2",
+      "interfaceIndex": 2,
+      "reach": "routed",
+      "addresses": 0,
+      "alive": 0,
+      "refusalRatio": 0,
+      "suspectRefusals": false,
+      "durationMs": 0,
+      "hosts": [
+        {
+          "ip": "r1.h1",
+          "alive": true,
+          "methods": [
+            "arp"
+          ],
+          "mac": "00:15:5d:xx:xx:xx",
+          "macPrivate": false,
+          "hostname": "host-1",
+          "confidence": 80,
+          "suspect": false
+        }
+      ],
+      "errors": [
+        {
+          "scope": "host",
+          "target": "r0.h2",
+          "method": "dns",
+          "message": "lookup failed"
+        }
+      ]
+    },
+    {
+      "target": "range2",
+      "addresses": 0,
+      "alive": 0,
+      "refusalRatio": 0,
+      "suspectRefusals": false,
+      "durationMs": 0,
+      "hosts": [],
+      "errors": []
+    }
+  ],
+  "errors": []
+}
