@@ -2,6 +2,8 @@ package winsvc
 
 import "errors"
 
+import "context"
+
 var ErrNeedsWindows = errors.New("service needs Windows")
 
 const RestrictedSIDType uint32 = 0x00000003
@@ -69,4 +71,57 @@ func ResultName(name, format, timestamp string) string {
 		format = "json"
 	}
 	return name + "-" + timestamp + "." + format
+}
+
+type serviceControl uint8
+
+const (
+	controlInterrogate serviceControl = iota
+	controlStop
+	controlShutdown
+)
+
+type serviceState uint8
+
+const (
+	serviceRunning serviceState = iota + 1
+	serviceStopPending
+)
+
+type serviceStatus struct {
+	state                      serviceState
+	acceptStop, acceptShutdown bool
+	waitHint                   uint32
+}
+
+// runServiceCommand owns the service command lifetime and is platform independent for state-machine tests.
+func runServiceCommand(parent context.Context, requests <-chan serviceControl, report func(serviceStatus), command func(context.Context) uint32) uint32 {
+	ctx, cancel := context.WithCancel(parent)
+	defer cancel()
+	current := serviceStatus{state: serviceRunning, acceptStop: true, acceptShutdown: true}
+	report(current)
+	done := make(chan uint32, 1)
+	go func() { done <- command(ctx) }()
+	for {
+		select {
+		case code := <-done:
+			report(serviceStatus{state: serviceStopPending, waitHint: 5000})
+			return code
+		case req, ok := <-requests:
+			if !ok {
+				cancel()
+				code := <-done
+				report(serviceStatus{state: serviceStopPending, waitHint: 5000})
+				return code
+			}
+			switch req {
+			case controlInterrogate:
+				report(current)
+			case controlStop, controlShutdown:
+				cancel()
+				report(serviceStatus{state: serviceStopPending, waitHint: 5000})
+				return <-done
+			}
+		}
+	}
 }

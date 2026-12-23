@@ -98,7 +98,7 @@ func Run(_ context.Context, args []string, out, errw io.Writer, invoke func(cont
 	}
 }
 
-func install(name, dir, args string) error {
+func install(name, dir, args string) (err error) {
 	if e := ValidateArgs(args); e != nil {
 		return e
 	}
@@ -106,6 +106,8 @@ func install(name, dir, args string) error {
 		return fmt.Errorf("invalid service name")
 	}
 	exe := filepath.Join(os.Getenv("ProgramFiles"), "mnas-go", "mnas-go.exe")
+	_, statErr := os.Stat(exe)
+	exeCreated := os.IsNotExist(statErr)
 	if e := os.MkdirAll(filepath.Dir(exe), 0755); e != nil {
 		return e
 	}
@@ -129,6 +131,15 @@ func install(name, dir, args string) error {
 		return e
 	}
 	defer s.Close()
+	ok := false
+	defer func() {
+		if !ok {
+			_ = s.Delete()
+			if exeCreated {
+				_ = os.Remove(exe)
+			}
+		}
+	}()
 	c, e := s.Config()
 	if e != nil {
 		return e
@@ -149,7 +160,11 @@ func install(name, dir, args string) error {
 		return e
 	}
 	// Restricted service tokens need Modify granted directly to the service SID for output writes.
-	return grantModify(dir, `NT SERVICE\`+name)
+	if err = grantModify(dir, `NT SERVICE\`+name); err != nil {
+		return err
+	}
+	ok = true
+	return nil
 }
 func copyFile(src, dst string) error {
 	a, e := os.Open(src)
@@ -175,20 +190,62 @@ type serviceHandler struct {
 }
 
 func (h serviceHandler) Execute(_ []string, requests <-chan svc.ChangeRequest, status chan<- svc.Status) (bool, uint32) {
-	status <- svc.Status{State: svc.StartPending}
+	controls := make(chan serviceControl)
+	go func() {
+		defer close(controls)
+		for r := range requests {
+			switch r.Cmd {
+			case svc.Interrogate:
+				controls <- controlInterrogate
+			case svc.Stop:
+				controls <- controlStop
+			case svc.Shutdown:
+				controls <- controlShutdown
+			}
+		}
+	}()
+	code := runServiceCommand(context.Background(), controls, func(s serviceStatus) {
+		st := svc.Status{State: svc.StopPending, WaitHint: s.waitHint}
+		if s.state == serviceRunning {
+			st.State = svc.Running
+		}
+		if s.acceptStop {
+			st.Accepts |= svc.AcceptStop
+		}
+		if s.acceptShutdown {
+			st.Accepts |= svc.AcceptShutdown
+		}
+		status <- st
+	}, h.executeCommand)
+	return true, code
+}
+
+func (h serviceHandler) executeCommand(ctx context.Context) (code uint32) {
+	var log *os.File
+	defer func() {
+		if recovered := recover(); recovered != nil {
+			if log != nil {
+				_, _ = fmt.Fprintf(log, "panic: %v\n", recovered)
+			}
+			code = 1
+		}
+	}()
 	k, e := registry.OpenKey(registry.LOCAL_MACHINE, `SYSTEM\CurrentControlSet\Services\`+h.name+`\Parameters`, registry.QUERY_VALUE)
 	if e != nil {
-		return true, 1
+		h.fallbackLog(e)
+		return 1
 	}
 	args, _, e := k.GetStringValue("Args")
 	if e != nil {
 		k.Close()
-		return true, 1
+		h.fallbackLog(e)
+		return 1
 	}
 	dir, _, e := k.GetStringValue("OutDir")
 	k.Close()
 	if e != nil {
-		return true, 1
+		h.fallbackLog(e)
+		return 1
 	}
 	fields := splitCommand(args)
 	format := "json"
@@ -197,34 +254,44 @@ func (h serviceHandler) Execute(_ []string, requests <-chan svc.ChangeRequest, s
 			format = fields[i+1]
 		}
 	}
-	path := filepath.Join(dir, ResultName(h.name, format, time.Now().UTC().Format("20060102T150405Z")))
-	log, e := os.Create(strings.TrimSuffix(path, filepath.Ext(path)) + ".log")
-	code := uint32(1)
-	if e == nil {
-		func() {
-			defer func() {
-				if p := recover(); p != nil {
-					fmt.Fprintf(log, "panic: %v\n", p)
-				}
-			}()
-			f, err := os.Create(path)
-			if err != nil {
-				fmt.Fprintln(log, err)
-				return
-			}
-			defer f.Close()
-			code = uint32(h.invoke(context.Background(), fields, f, log))
-		}()
-		log.Close()
+	result := filepath.Join(dir, ResultName(h.name, format, time.Now().UTC().Format("20060102T150405Z")))
+	log, e = os.Create(strings.TrimSuffix(result, filepath.Ext(result)) + ".log")
+	if e != nil {
+		h.fallbackLog(e)
+		return 1
 	}
-	for len(requests) > 0 {
-		r := <-requests
-		if r.Cmd == svc.Interrogate {
-			status <- r.CurrentStatus
+	defer log.Close()
+	fields = forceOutputPath(fields, result)
+	return uint32(h.invoke(ctx, fields, io.Discard, log))
+}
+func forceOutputPath(args []string, path string) []string {
+	out := append([]string{}, args...)
+	for i := 0; i < len(out); i++ {
+		if out[i] == "--out" {
+			if i+1 < len(out) {
+				out = append(out[:i], out[i+2:]...)
+			} else {
+				out = out[:i]
+			}
+			i--
+		} else if strings.HasPrefix(out[i], "--out=") {
+			out = append(out[:i], out[i+1:]...)
+			i--
 		}
 	}
-	status <- svc.Status{State: svc.StopPending}
-	return true, code
+	return append(out, "--out", path)
+}
+func (h serviceHandler) fallbackLog(err error) {
+	dir := os.Getenv("ProgramData")
+	if dir == "" {
+		dir = `C:\ProgramData`
+	}
+	_ = os.MkdirAll(filepath.Join(dir, "mnas-go"), 0755)
+	f, e := os.OpenFile(filepath.Join(dir, "mnas-go", h.name+"-service-error.log"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0600)
+	if e == nil {
+		_, _ = fmt.Fprintln(f, err)
+		_ = f.Close()
+	}
 }
 
 func start(name string, wait time.Duration, out, errw io.Writer) int {
