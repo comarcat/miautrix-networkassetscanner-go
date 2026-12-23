@@ -17,6 +17,7 @@ import (
 	"github.com/comarcat/miautrix-network-asset-scanner/src/Miautrix.NetworkScanner.Cli.Go/internal/model"
 	"github.com/comarcat/miautrix-network-asset-scanner/src/Miautrix.NetworkScanner.Cli.Go/internal/output"
 	"github.com/comarcat/miautrix-network-asset-scanner/src/Miautrix.NetworkScanner.Cli.Go/internal/version"
+	"github.com/comarcat/miautrix-network-asset-scanner/src/Miautrix.NetworkScanner.Cli.Go/internal/winsvc"
 )
 
 func main() {
@@ -92,6 +93,9 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		return exitcode.Usage
 	}
 	cmd := args[0]
+	if cmd == "service" {
+		return winsvc.Run(ctx, args[1:], stdout, stderr, run)
+	}
 	if cmd == "help" || cmd == "--help" || cmd == "-h" {
 		usage(stdout, "mnas-go <command> [arguments] [flags]")
 		return 0
