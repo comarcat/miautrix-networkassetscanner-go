@@ -126,6 +126,17 @@ func install(name, dir, args string) error {
 	var m *mgr.Mgr
 	var service *mgr.Service
 	return installTransaction(installTransactionOps{
+		CheckExisting: func() error {
+			existing, openErr := m.OpenService(name)
+			if openErr == nil {
+				_ = existing.Close()
+				return fmt.Errorf("service %s already exists; run service uninstall --name %s first", name, name)
+			}
+			if errors.Is(openErr, windows.ERROR_SERVICE_DOES_NOT_EXIST) {
+				return nil
+			}
+			return openErr
+		},
 		Prepare: func() (bool, error) {
 			_, statErr := os.Stat(exe)
 			created := os.IsNotExist(statErr)
@@ -158,24 +169,27 @@ func install(name, dir, args string) error {
 			return func() { _ = service.Delete(); _ = service.Close() }, nil
 		},
 		Configure: func() (func(), error) {
+			removeKey := func() {
+				_ = registry.DeleteKey(registry.LOCAL_MACHINE, `SYSTEM\CurrentControlSet\Services\`+name+`\Parameters`)
+			}
 			key, _, e := registry.CreateKey(registry.LOCAL_MACHINE, `SYSTEM\CurrentControlSet\Services\`+name+`\Parameters`, registry.SET_VALUE)
 			if e != nil {
-				return nil, e
+				return removeKey, e
 			}
 			if e = key.SetStringValue("Args", args); e == nil {
 				e = key.SetStringValue("OutDir", dir)
 			}
 			_ = key.Close()
 			if e != nil {
-				return nil, e
+				return removeKey, e
 			}
 			removeACE, e := grantModifyWithRollback(dir, `NT SERVICE\`+name)
 			if e != nil {
-				return nil, e
+				return removeKey, e
 			}
 			return func() {
 				removeACE()
-				_ = registry.DeleteKey(registry.LOCAL_MACHINE, `SYSTEM\CurrentControlSet\Services\`+name+`\Parameters`)
+				removeKey()
 			}, nil
 		},
 		RemoveExecutable: func() error { return os.Remove(exe) }, Finalize: func() {
@@ -282,13 +296,21 @@ func (h serviceHandler) Execute(_ []string, requests <-chan svc.ChangeRequest, s
 }
 
 func (h serviceHandler) executeCommand(ctx context.Context) (code uint32) {
+	startedAt := time.Now().UTC()
 	var log *os.File
+	markerDir, result, logPath := "", "", ""
 	defer func() {
 		if recovered := recover(); recovered != nil {
 			if log != nil {
 				_, _ = fmt.Fprintf(log, "panic: %v\n", recovered)
 			}
 			code = 1
+		}
+		if markerDir != "" && result != "" {
+			last := LastResult{StartedAt: startedAt.Format(time.RFC3339Nano), CompletedAt: time.Now().UTC().Format(time.RFC3339Nano), ExitCode: int(code), ResultPath: result, LogPath: logPath}
+			if e := WriteLastResult(markerDir, h.name, last); e != nil && log != nil {
+				_, _ = fmt.Fprintln(log, "save last result marker:", e)
+			}
 		}
 	}()
 	k, e := registry.OpenKey(registry.LOCAL_MACHINE, `SYSTEM\CurrentControlSet\Services\`+h.name+`\Parameters`, registry.QUERY_VALUE)
@@ -309,14 +331,16 @@ func (h serviceHandler) executeCommand(ctx context.Context) (code uint32) {
 		return 1
 	}
 	fields := splitCommand(args)
+	markerDir = dir
 	format := "json"
 	for i := 0; i+1 < len(fields); i++ {
 		if fields[i] == "--format" {
 			format = fields[i+1]
 		}
 	}
-	result := filepath.Join(dir, ResultName(h.name, format, time.Now().UTC().Format("20060102T150405Z")))
-	log, e = os.Create(strings.TrimSuffix(result, filepath.Ext(result)) + ".log")
+	result = filepath.Join(dir, ResultName(h.name, format, time.Now().UTC().Format("20060102T150405Z")))
+	logPath = strings.TrimSuffix(result, filepath.Ext(result)) + ".log"
+	log, e = os.Create(logPath)
 	if e != nil {
 		h.fallbackLog(e)
 		return 1
@@ -324,15 +348,6 @@ func (h serviceHandler) executeCommand(ctx context.Context) (code uint32) {
 	defer log.Close()
 	fields = forceOutputPath(fields, result)
 	code = uint32(h.invoke(ctx, fields, io.Discard, log))
-	last, _ := EncodeLastResult(LastResult{Path: result, LogPath: strings.TrimSuffix(result, filepath.Ext(result)) + ".log", ExitCode: code, CompletedAt: time.Now().UTC().Format(time.RFC3339Nano)})
-	if key, _, ke := registry.CreateKey(registry.LOCAL_MACHINE, `SYSTEM\CurrentControlSet\Services\`+h.name+`\Parameters`, registry.SET_VALUE); ke == nil {
-		if se := key.SetStringValue("LastResult", last); se != nil {
-			_, _ = fmt.Fprintln(log, "save LastResult:", se)
-		}
-		_ = key.Close()
-	} else {
-		_, _ = fmt.Fprintln(log, "open LastResult registry key:", ke)
-	}
 	return uint32(code)
 }
 func forceOutputPath(args []string, path string) []string {
@@ -401,7 +416,13 @@ func start(name string, wait time.Duration, out, errw io.Writer) int {
 	}
 	if initial.State == svc.Stopped {
 		startedAt = time.Now().UTC()
-		if e = clearLastResult(name); e != nil {
+		outDir, readErr := serviceOutDir(name)
+		if readErr != nil {
+			fmt.Fprintln(errw, readErr)
+			return 1
+		}
+		marker := LastResultPath(outDir, name)
+		if e = os.Remove(marker); e != nil && !os.IsNotExist(e) {
 			fmt.Fprintln(errw, e)
 			return 1
 		}
@@ -418,17 +439,22 @@ func start(name string, wait time.Duration, out, errw io.Writer) int {
 			return 1
 		}
 		if st.State == svc.Stopped {
-			last, le := readLastResult(name)
-			completed, te := time.Parse(time.RFC3339Nano, last.CompletedAt)
-			if le != nil || te != nil || completed.Before(startedAt) {
+			outDir, readErr := serviceOutDir(name)
+			if readErr != nil {
+				fmt.Fprintln(errw, readErr)
+				return 1
+			}
+			last, le := ReadLastResult(outDir, name)
+			if le != nil || !LastResultFresh(last, startedAt) {
 				programData := os.Getenv("ProgramData")
 				if programData == "" {
 					programData = `C:\ProgramData`
 				}
-				fmt.Fprintf(errw, "no result recorded; fallback log: %s\n", filepath.Join(programData, "mnas-go", name+"-service-error.log"))
+				expected := filepath.Join(outDir, name+"-"+startedAt.Format("20060102T150405Z")+".log")
+				fmt.Fprintf(errw, "no result recorded; Win32ExitCode=%d ServiceSpecificExitCode=%d; expected log: %s; fallback log: %s\n", st.Win32ExitCode, st.ServiceSpecificExitCode, expected, filepath.Join(programData, "mnas-go", name+"-service-error.log"))
 				return 1
 			}
-			fmt.Fprintf(out, "result=%s log=%s service-specific exit code %d\n", last.Path, last.LogPath, st.ServiceSpecificExitCode)
+			fmt.Fprintf(out, "result=%s log=%s exit code %d\n", last.ResultPath, last.LogPath, last.ExitCode)
 			if st.Win32ExitCode == 0 && last.ExitCode == 0 {
 				return 0
 			}
@@ -440,17 +466,14 @@ func start(name string, wait time.Duration, out, errw io.Writer) int {
 	return 1
 }
 
-func clearLastResult(name string) error {
-	k, e := registry.OpenKey(registry.LOCAL_MACHINE, `SYSTEM\CurrentControlSet\Services\`+name+`\Parameters`, registry.SET_VALUE)
+func serviceOutDir(name string) (string, error) {
+	k, e := registry.OpenKey(registry.LOCAL_MACHINE, `SYSTEM\CurrentControlSet\Services\`+name+`\Parameters`, registry.QUERY_VALUE)
 	if e != nil {
-		return e
+		return "", e
 	}
 	defer k.Close()
-	e = k.DeleteValue("LastResult")
-	if e == registry.ErrNotExist {
-		return nil
-	}
-	return e
+	dir, _, e := k.GetStringValue("OutDir")
+	return dir, e
 }
 func status(name, format string, out, errw io.Writer) int {
 	m, e := mgr.Connect()
@@ -482,6 +505,13 @@ func status(name, format string, out, errw io.Writer) int {
 		k.Close()
 	}
 	doc := StatusDocument{State: stateName(uint32(st.State)), Account: c.ServiceStartName, SIDType: sidTypeName(c.SidType), BinaryPath: c.BinaryPathName, Args: argsParam, OutDir: outDir}
+	if outDir != "" {
+		if last, le := ReadLastResult(outDir, name); le == nil {
+			doc.LastResult = last.ResultPath
+			doc.LastExitCode = &last.ExitCode
+			doc.LastCompletedAt = last.CompletedAt
+		}
+	}
 	rendered, re := RenderStatus(doc, format)
 	if re != nil {
 		fmt.Fprintln(errw, re)
@@ -573,18 +603,6 @@ func serviceExePath(binary string) string {
 	return strings.Fields(binary)[0]
 }
 
-func readLastResult(name string) (LastResult, error) {
-	k, e := registry.OpenKey(registry.LOCAL_MACHINE, `SYSTEM\CurrentControlSet\Services\`+name+`\Parameters`, registry.QUERY_VALUE)
-	if e != nil {
-		return LastResult{}, e
-	}
-	value, _, e := k.GetStringValue("LastResult")
-	k.Close()
-	if e != nil {
-		return LastResult{}, e
-	}
-	return DecodeLastResult(value)
-}
 func elevated() bool {
 	t, e := windows.OpenCurrentProcessToken()
 	if e != nil {

@@ -6,8 +6,10 @@ import (
 	"encoding/xml"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
+	"time"
 )
 
 var ErrNeedsWindows = errors.New("service needs Windows")
@@ -15,10 +17,11 @@ var ErrNeedsWindows = errors.New("service needs Windows")
 const RestrictedSIDType uint32 = 0x00000003
 
 type LastResult struct {
-	Path        string `json:"path"`
-	LogPath     string `json:"logPath"`
-	ExitCode    uint32 `json:"exitCode"`
+	StartedAt   string `json:"startedAt"`
 	CompletedAt string `json:"completedAt"`
+	ExitCode    int    `json:"exitCode"`
+	ResultPath  string `json:"resultPath"`
+	LogPath     string `json:"logPath"`
 }
 
 func EncodeLastResult(v LastResult) (string, error) { b, e := json.Marshal(v); return string(b), e }
@@ -27,15 +30,54 @@ func DecodeLastResult(s string) (LastResult, error) {
 	e := json.Unmarshal([]byte(s), &v)
 	return v, e
 }
+func LastResultPath(dir, name string) string { return filepath.Join(dir, name+".last.json") }
+func WriteLastResult(dir, name string, v LastResult) error {
+	data, e := json.Marshal(v)
+	if e != nil {
+		return e
+	}
+	f, e := os.CreateTemp(dir, "."+name+"-last-*.tmp")
+	if e != nil {
+		return e
+	}
+	temp := f.Name()
+	defer os.Remove(temp)
+	if _, e = f.Write(data); e != nil {
+		_ = f.Close()
+		return e
+	}
+	if e = f.Sync(); e != nil {
+		_ = f.Close()
+		return e
+	}
+	if e = f.Close(); e != nil {
+		return e
+	}
+	return os.Rename(temp, LastResultPath(dir, name))
+}
+func ReadLastResult(dir, name string) (LastResult, error) {
+	data, e := os.ReadFile(LastResultPath(dir, name))
+	if e != nil {
+		return LastResult{}, e
+	}
+	return DecodeLastResult(string(data))
+}
+func LastResultFresh(result LastResult, startedAt time.Time) bool {
+	completed, e := time.Parse(time.RFC3339Nano, result.CompletedAt)
+	return e == nil && !completed.Before(startedAt)
+}
 
 type StatusDocument struct {
-	XMLName    xml.Name `json:"-" xml:"service"`
-	State      string   `json:"state" xml:"state,attr"`
-	Account    string   `json:"account" xml:"account,attr"`
-	SIDType    string   `json:"sidType" xml:"sidType,attr"`
-	BinaryPath string   `json:"binaryPath" xml:"binaryPath,attr"`
-	Args       string   `json:"args" xml:"args,attr"`
-	OutDir     string   `json:"outDir" xml:"outDir,attr"`
+	XMLName         xml.Name `json:"-" xml:"service"`
+	State           string   `json:"state" xml:"state,attr"`
+	Account         string   `json:"account" xml:"account,attr"`
+	SIDType         string   `json:"sidType" xml:"sidType,attr"`
+	BinaryPath      string   `json:"binaryPath" xml:"binaryPath,attr"`
+	Args            string   `json:"args" xml:"args,attr"`
+	OutDir          string   `json:"outDir" xml:"outDir,attr"`
+	LastResult      string   `json:"lastResult,omitempty" xml:"lastResult,attr,omitempty"`
+	LastExitCode    *int     `json:"lastExitCode,omitempty" xml:"lastExitCode,attr,omitempty"`
+	LastCompletedAt string   `json:"lastCompletedAt,omitempty" xml:"lastCompletedAt,attr,omitempty"`
 }
 
 func RenderStatus(doc StatusDocument, format string) (string, error) {
@@ -47,7 +89,11 @@ func RenderStatus(doc StatusDocument, format string) (string, error) {
 		b, e := xml.Marshal(doc)
 		return string(b) + "\n", e
 	case "text":
-		return fmt.Sprintf("state: %s\naccount: %s\nSID type: %s\nbinary path: %s\nArgs: %s\nOutDir: %s\n", doc.State, doc.Account, doc.SIDType, doc.BinaryPath, doc.Args, doc.OutDir), nil
+		lastCode := ""
+		if doc.LastExitCode != nil {
+			lastCode = fmt.Sprint(*doc.LastExitCode)
+		}
+		return fmt.Sprintf("state: %s\naccount: %s\nSID type: %s\nbinary path: %s\nArgs: %s\nOutDir: %s\nlastResult: %s\nlastExitCode: %s\nlastCompletedAt: %s\n", doc.State, doc.Account, doc.SIDType, doc.BinaryPath, doc.Args, doc.OutDir, doc.LastResult, lastCode, doc.LastCompletedAt), nil
 	default:
 		return "", errors.New("format must be json or xml")
 	}
@@ -100,8 +146,9 @@ func sameFilePath(a, b string) bool {
 func copyNeeded(src, dst string) bool { return !sameFilePath(src, dst) }
 
 type installTransactionOps struct {
-	Prepare          func() (bool, error)
 	Connect          func() error
+	CheckExisting    func() error
+	Prepare          func() (bool, error)
 	Create           func() (func(), error)
 	Configure        func() (func(), error)
 	RemoveExecutable func() error
@@ -128,11 +175,16 @@ func installTransaction(ops installTransactionOps) (err error) {
 			ops.Disconnect()
 		}
 	}()
-	created, err = ops.Prepare()
-	if err != nil {
+	if err = ops.Connect(); err != nil {
 		return err
 	}
-	if err = ops.Connect(); err != nil {
+	if ops.CheckExisting != nil {
+		if err = ops.CheckExisting(); err != nil {
+			return err
+		}
+	}
+	created, err = ops.Prepare()
+	if err != nil {
 		return err
 	}
 	removeService, err = ops.Create()

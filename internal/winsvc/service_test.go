@@ -3,6 +3,8 @@ package winsvc
 import (
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -83,7 +85,7 @@ func TestStatusRendering(t *testing.T) {
 }
 
 func TestLastResultEncoding(t *testing.T) {
-	want := LastResult{Path: `C:\out\result.json`, LogPath: `C:\out\result.log`, ExitCode: 2, CompletedAt: "2026-12-23T02:00:00Z"}
+	want := LastResult{StartedAt: "2026-12-23T01:59:00Z", ResultPath: `C:\out\result.json`, LogPath: `C:\out\result.log`, ExitCode: 2, CompletedAt: "2026-12-23T02:00:00Z"}
 	encoded, e := EncodeLastResult(want)
 	if e != nil {
 		t.Fatal(e)
@@ -91,6 +93,28 @@ func TestLastResultEncoding(t *testing.T) {
 	got, e := DecodeLastResult(encoded)
 	if e != nil || got != want {
 		t.Fatalf("got=%+v err=%v", got, e)
+	}
+}
+
+func TestLastResultFileRoundTripAndFreshness(t *testing.T) {
+	dir := t.TempDir()
+	started := time.Date(2026, 12, 23, 1, 59, 0, 0, time.UTC)
+	want := LastResult{StartedAt: started.Format(time.RFC3339Nano), CompletedAt: started.Add(time.Second).Format(time.RFC3339Nano), ExitCode: 0, ResultPath: filepath.Join(dir, "eval.json"), LogPath: filepath.Join(dir, "eval.log")}
+	if e := WriteLastResult(dir, "eval", want); e != nil {
+		t.Fatal(e)
+	}
+	if _, e := os.Stat(LastResultPath(dir, "eval")); e != nil {
+		t.Fatal(e)
+	}
+	got, e := ReadLastResult(dir, "eval")
+	if e != nil || got != want {
+		t.Fatalf("got=%+v err=%v", got, e)
+	}
+	if !LastResultFresh(got, started) {
+		t.Fatal("fresh marker rejected")
+	}
+	if LastResultFresh(got, started.Add(2*time.Second)) {
+		t.Fatal("stale marker accepted")
 	}
 }
 
@@ -187,7 +211,7 @@ func TestRunServiceCommandShutdownCancels(t *testing.T) {
 }
 
 func TestInstallTransactionRollbackInjectedFailures(t *testing.T) {
-	for failAt := 0; failAt < 4; failAt++ {
+	for failAt := 0; failAt < 5; failAt++ {
 		calls := 0
 		rollbacks := []string{}
 		step := func(label string) func() error {
@@ -200,7 +224,7 @@ func TestInstallTransactionRollbackInjectedFailures(t *testing.T) {
 				return nil
 			}
 		}
-		err := installTransaction(installTransactionOps{Prepare: func() (bool, error) { e := step("prepare")(); return true, e }, Connect: step("connect"), Create: func() (func(), error) {
+		err := installTransaction(installTransactionOps{Connect: step("connect"), CheckExisting: step("existing"), Prepare: func() (bool, error) { e := step("prepare")(); return true, e }, Create: func() (func(), error) {
 			if e := step("create")(); e != nil {
 				return nil, e
 			}
@@ -223,11 +247,19 @@ func TestInstallTransactionRollbackInjectedFailures(t *testing.T) {
 				foundExe = true
 			}
 		}
-		if !foundExe {
+		if failAt >= 2 && !foundExe {
 			t.Fatalf("failAt=%d did not remove copied executable: %v", failAt, rollbacks)
 		}
-		if failAt == 3 && (len(rollbacks) < 4 || rollbacks[0] != "ace" || rollbacks[1] != "service" || rollbacks[2] != "exe") {
+		if failAt == 4 && (len(rollbacks) < 4 || rollbacks[0] != "ace" || rollbacks[1] != "service" || rollbacks[2] != "exe") {
 			t.Fatalf("failAt=%d service/ACE rollback: %v", failAt, rollbacks)
 		}
+	}
+}
+
+func TestExistingServiceSkipsCopyAndConfiguration(t *testing.T) {
+	prepared, configured := false, false
+	err := installTransaction(installTransactionOps{Connect: func() error { return nil }, CheckExisting: func() error { return errors.New("already exists") }, Prepare: func() (bool, error) { prepared = true; return true, nil }, Create: func() (func(), error) { t.Fatal("created existing service"); return nil, nil }, Configure: func() (func(), error) { configured = true; return nil, nil }, RemoveExecutable: func() error { t.Fatal("removed executable that was not copied"); return nil }})
+	if err == nil || prepared || configured {
+		t.Fatalf("err=%v prepared=%v configured=%v", err, prepared, configured)
 	}
 }
