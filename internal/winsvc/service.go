@@ -1,12 +1,95 @@
 package winsvc
 
-import "errors"
-
-import "context"
+import (
+	"context"
+	"encoding/json"
+	"encoding/xml"
+	"errors"
+	"fmt"
+	"strings"
+)
 
 var ErrNeedsWindows = errors.New("service needs Windows")
 
 const RestrictedSIDType uint32 = 0x00000003
+
+type LastResult struct {
+	Path        string `json:"path"`
+	LogPath     string `json:"logPath"`
+	ExitCode    uint32 `json:"exitCode"`
+	CompletedAt string `json:"completedAt"`
+}
+
+func EncodeLastResult(v LastResult) (string, error) { b, e := json.Marshal(v); return string(b), e }
+func DecodeLastResult(s string) (LastResult, error) {
+	var v LastResult
+	e := json.Unmarshal([]byte(s), &v)
+	return v, e
+}
+
+type StatusDocument struct {
+	State      string `json:"state" xml:"state,attr"`
+	Account    string `json:"account" xml:"account,attr"`
+	SIDType    string `json:"sidType" xml:"sidType,attr"`
+	BinaryPath string `json:"binaryPath" xml:"binaryPath,attr"`
+	Args       string `json:"args" xml:"args,attr"`
+	OutDir     string `json:"outDir" xml:"outDir,attr"`
+}
+
+func RenderStatus(doc StatusDocument, format string) (string, error) {
+	switch format {
+	case "json":
+		b, e := json.MarshalIndent(doc, "", "  ")
+		return string(b) + "\n", e
+	case "xml":
+		b, e := xml.Marshal(doc)
+		return string(b) + "\n", e
+	case "text":
+		return fmt.Sprintf("state: %s\naccount: %s\nSID type: %s\nbinary path: %s\nArgs: %s\nOutDir: %s\n", doc.State, doc.Account, doc.SIDType, doc.BinaryPath, doc.Args, doc.OutDir), nil
+	default:
+		return "", errors.New("format must be json or xml")
+	}
+}
+func stateName(state uint32) string {
+	switch state {
+	case 1:
+		return "stopped"
+	case 2:
+		return "start pending"
+	case 3:
+		return "stop pending"
+	case 4:
+		return "running"
+	case 5:
+		return "continue pending"
+	case 6:
+		return "pause pending"
+	case 7:
+		return "paused"
+	default:
+		return fmt.Sprintf("unknown (%d)", state)
+	}
+}
+func sidTypeName(sidType uint32) string {
+	if sidType == RestrictedSIDType {
+		return fmt.Sprintf("restricted (%d)", sidType)
+	}
+	if sidType == 1 {
+		return "unrestricted (1)"
+	}
+	return fmt.Sprintf("%d", sidType)
+}
+func validServiceName(name string) bool {
+	if len(name) < 1 || len(name) > 80 {
+		return false
+	}
+	for _, r := range name {
+		if !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || strings.ContainsRune("-_ .", r) && r != ' ') {
+			return false
+		}
+	}
+	return true
+}
 
 func ValidateArgs(args string) error {
 	if args == "" {

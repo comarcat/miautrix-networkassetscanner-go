@@ -4,8 +4,8 @@ package winsvc
 
 import (
 	"context"
-	"encoding/json"
-	"encoding/xml"
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"io"
 	"os"
@@ -25,7 +25,8 @@ func Run(_ context.Context, args []string, out, errw io.Writer, invoke func(cont
 		fmt.Fprintln(errw, "service requires install, start, status or uninstall")
 		return 2
 	}
-	name, dir, command, format, timeout := "mnas-go-eval", `C:\ProgramData\mnas-go\out`, "", "json", 10*time.Minute
+	name, dir, command, format, timeout := "mnas-go-eval", `C:\ProgramData\mnas-go\out`, "", "text", 10*time.Minute
+	waitInvalid := false
 	for i := 1; i < len(args); i++ {
 		if i+1 >= len(args) {
 			break
@@ -45,8 +46,10 @@ func Run(_ context.Context, args []string, out, errw io.Writer, invoke func(cont
 			format = v
 			i++
 		case "--wait":
-			if d, e := time.ParseDuration(v); e == nil {
+			if d, e := time.ParseDuration(v); e == nil && d > 0 {
 				timeout = d
+			} else {
+				waitInvalid = true
 			}
 			i++
 		}
@@ -76,9 +79,14 @@ func Run(_ context.Context, args []string, out, errw io.Writer, invoke func(cont
 			fmt.Fprintln(errw, e)
 			return 1
 		}
-		fmt.Fprintf(out, "created service %s; executable %s\\mnas-go.exe; output %s\n", name, os.Getenv("ProgramFiles"), dir)
+		base, _ := programFilesPath()
+		fmt.Fprintf(out, "created service %s; executable %s; output %s\n", name, filepath.Join(base, "mnas-go", "mnas-go.exe"), dir)
 		return 0
 	case "start":
+		if waitInvalid {
+			fmt.Fprintln(errw, "--wait must be a positive duration")
+			return 2
+		}
 		return start(name, timeout, out, errw)
 	case "status":
 		return status(name, format, out, errw)
@@ -102,10 +110,14 @@ func install(name, dir, args string) (err error) {
 	if e := ValidateArgs(args); e != nil {
 		return e
 	}
-	if strings.ContainsAny(name, `\\/ `) || name == "" {
+	if !validServiceName(name) {
 		return fmt.Errorf("invalid service name")
 	}
-	exe := filepath.Join(os.Getenv("ProgramFiles"), "mnas-go", "mnas-go.exe")
+	programFiles, e := programFilesPath()
+	if e != nil {
+		return e
+	}
+	exe := filepath.Join(programFiles, "mnas-go", "mnas-go.exe")
 	_, statErr := os.Stat(exe)
 	exeCreated := os.IsNotExist(statErr)
 	if e := os.MkdirAll(filepath.Dir(exe), 0755); e != nil {
@@ -167,21 +179,62 @@ func install(name, dir, args string) (err error) {
 	return nil
 }
 func copyFile(src, dst string) error {
+	if sameFilePath(src, dst) {
+		return nil
+	}
 	a, e := os.Open(src)
 	if e != nil {
 		return e
 	}
 	defer a.Close()
-	b, e := os.Create(dst)
+	if e = os.MkdirAll(filepath.Dir(dst), 0755); e != nil {
+		return e
+	}
+	b, e := os.CreateTemp(filepath.Dir(dst), ".mnas-go-copy-*.tmp")
 	if e != nil {
 		return e
 	}
+	temp := b.Name()
+	defer os.Remove(temp)
 	_, e = io.Copy(b, a)
 	ce := b.Close()
 	if e != nil {
 		return e
 	}
-	return ce
+	if ce != nil {
+		return ce
+	}
+	if e = os.Rename(temp, dst); e == nil {
+		return nil
+	}
+	sourceHash, sourceSize, se := fileDigest(src)
+	destHash, destSize, de := fileDigest(dst)
+	if se == nil && de == nil && sourceSize == destSize && sourceHash == destHash {
+		return nil
+	}
+	return fmt.Errorf("cannot replace %s (it may be locked by another running service), and its size/SHA-256 differs from the new executable: %w", dst, e)
+}
+
+func sameFilePath(a, b string) bool {
+	aa, e1 := filepath.Abs(a)
+	bb, e2 := filepath.Abs(b)
+	return e1 == nil && e2 == nil && strings.EqualFold(filepath.Clean(aa), filepath.Clean(bb))
+}
+func fileDigest(path string) (string, int64, error) {
+	f, e := os.Open(path)
+	if e != nil {
+		return "", 0, e
+	}
+	defer f.Close()
+	h := sha256.New()
+	n, e := io.Copy(h, f)
+	if e != nil {
+		return "", 0, e
+	}
+	return hex.EncodeToString(h.Sum(nil)), n, nil
+}
+func programFilesPath() (string, error) {
+	return windows.KnownFolderPath(windows.FOLDERID_ProgramFiles, 0)
 }
 
 type serviceHandler struct {
@@ -262,7 +315,17 @@ func (h serviceHandler) executeCommand(ctx context.Context) (code uint32) {
 	}
 	defer log.Close()
 	fields = forceOutputPath(fields, result)
-	return uint32(h.invoke(ctx, fields, io.Discard, log))
+	code = uint32(h.invoke(ctx, fields, io.Discard, log))
+	last, _ := EncodeLastResult(LastResult{Path: result, LogPath: strings.TrimSuffix(result, filepath.Ext(result)) + ".log", ExitCode: code, CompletedAt: time.Now().UTC().Format(time.RFC3339Nano)})
+	if key, _, ke := registry.CreateKey(registry.LOCAL_MACHINE, `SYSTEM\CurrentControlSet\Services\`+h.name+`\Parameters`, registry.SET_VALUE); ke == nil {
+		if se := key.SetStringValue("LastResult", last); se != nil {
+			_, _ = fmt.Fprintln(log, "save LastResult:", se)
+		}
+		_ = key.Close()
+	} else {
+		_, _ = fmt.Fprintln(log, "open LastResult registry key:", ke)
+	}
+	return uint32(code)
 }
 func forceOutputPath(args []string, path string) []string {
 	out := append([]string{}, args...)
@@ -307,17 +370,32 @@ func start(name string, wait time.Duration, out, errw io.Writer) int {
 		return 1
 	}
 	defer s.Close()
-	if e = s.Start(); e != nil {
+	initial, e := s.Query()
+	if e != nil {
 		fmt.Fprintln(errw, e)
 		return 1
+	}
+	if initial.State == svc.Stopped {
+		if e = s.Start(); e != nil {
+			fmt.Fprintln(errw, e)
+			return 1
+		}
 	}
 	end := time.Now().Add(wait)
 	for time.Now().Before(end) {
 		st, e := s.Query()
-		if e == nil && st.State == svc.Stopped {
-			result, logPath := serviceOutputPaths(name)
-			fmt.Fprintf(out, "result=%s log=%s service-specific exit code %d\n", result, logPath, st.ServiceSpecificExitCode)
-			if st.Win32ExitCode == 0 && st.ServiceSpecificExitCode == 0 {
+		if e != nil {
+			fmt.Fprintln(errw, e)
+			return 1
+		}
+		if st.State == svc.Stopped {
+			last, le := readLastResult(name)
+			if le != nil {
+				fmt.Fprintln(errw, le)
+				return 1
+			}
+			fmt.Fprintf(out, "result=%s log=%s service-specific exit code %d\n", last.Path, last.LogPath, st.ServiceSpecificExitCode)
+			if st.Win32ExitCode == 0 && last.ExitCode == 0 {
 				return 0
 			}
 			return 1
@@ -359,31 +437,17 @@ func status(name, format string, out, errw io.Writer) int {
 		}
 		k.Close()
 	}
-	doc := map[string]any{"state": st.State, "account": c.ServiceStartName, "sidType": c.SidType, "binaryPath": c.BinaryPathName, "parameters": params}
-	if format == "json" {
-		if e := json.NewEncoder(out).Encode(doc); e != nil {
-			fmt.Fprintln(errw, e)
-			return 1
-		}
-	} else if format == "xml" {
-		paramsAttrs := []xml.Attr{}
-		for key, value := range params {
-			paramsAttrs = append(paramsAttrs, xml.Attr{Name: xml.Name{Local: key}, Value: value})
-		}
-		e := xml.NewEncoder(out)
-		e.Indent("", "  ")
-		start := xml.StartElement{Name: xml.Name{Local: "service"}, Attr: []xml.Attr{{Name: xml.Name{Local: "state"}, Value: fmt.Sprint(st.State)}, {Name: xml.Name{Local: "account"}, Value: c.ServiceStartName}, {Name: xml.Name{Local: "sidType"}, Value: fmt.Sprint(c.SidType)}, {Name: xml.Name{Local: "binaryPath"}, Value: c.BinaryPathName}}}
-		start.Attr = append(start.Attr, paramsAttrs...)
-		_ = e.EncodeToken(start)
-		_ = e.EncodeToken(start.End())
-		if e.Flush() != nil {
-			return 1
-		}
-		fmt.Fprintln(out)
-	} else {
-		fmt.Fprintln(errw, "format must be json or xml")
+	doc := StatusDocument{State: stateName(uint32(st.State)), Account: c.ServiceStartName, SIDType: sidTypeName(c.SidType), BinaryPath: c.BinaryPathName, Args: params["Args"], OutDir: params["OutDir"]}
+	textFormat := format
+	if textFormat == "text" {
+		textFormat = "text"
+	}
+	rendered, re := RenderStatus(doc, textFormat)
+	if re != nil {
+		fmt.Fprintln(errw, re)
 		return 2
 	}
+	_, _ = io.WriteString(out, rendered)
 	return 0
 }
 func uninstall(name string) error {
@@ -397,15 +461,32 @@ func uninstall(name string) error {
 		return e
 	}
 	defer s.Close()
-	st, _ := s.Query()
+	st, e := s.Query()
+	if e != nil {
+		return e
+	}
 	if st.State != svc.Stopped {
-		_, _ = s.Control(svc.Stop)
-		time.Sleep(time.Second)
+		if _, e = s.Control(svc.Stop); e != nil {
+			return e
+		}
+		deadline := time.Now().Add(30 * time.Second)
+		for time.Now().Before(deadline) {
+			st, e = s.Query()
+			if e != nil {
+				return e
+			}
+			if st.State == svc.Stopped {
+				break
+			}
+			time.Sleep(500 * time.Millisecond)
+		}
+		if st.State != svc.Stopped {
+			return fmt.Errorf("service %s did not stop within 30 seconds", name)
+		}
 	}
 	if e = s.Delete(); e != nil {
 		return e
 	}
-	_ = s.Close()
 	services, _ := m.ListServices()
 	used := false
 	for _, other := range services {
@@ -418,42 +499,30 @@ func uninstall(name string) error {
 		}
 		cfg, ce := candidate.Config()
 		_ = candidate.Close()
-		if ce == nil && strings.Contains(strings.ToLower(cfg.BinaryPathName), strings.ToLower(filepath.Join(os.Getenv("ProgramFiles"), "mnas-go", "mnas-go.exe"))) {
+		programFiles, _ := programFilesPath()
+		if ce == nil && sameFilePath(strings.Trim(cfg.BinaryPathName, `"`), filepath.Join(programFiles, "mnas-go", "mnas-go.exe")) {
 			used = true
 			break
 		}
 	}
 	if !used {
-		_ = os.Remove(filepath.Join(os.Getenv("ProgramFiles"), "mnas-go", "mnas-go.exe"))
+		programFiles, _ := programFilesPath()
+		_ = os.Remove(filepath.Join(programFiles, "mnas-go", "mnas-go.exe"))
 	}
 	return nil
 }
 
-func serviceOutputPaths(name string) (string, string) {
+func readLastResult(name string) (LastResult, error) {
 	k, e := registry.OpenKey(registry.LOCAL_MACHINE, `SYSTEM\CurrentControlSet\Services\`+name+`\Parameters`, registry.QUERY_VALUE)
 	if e != nil {
-		return "", ""
+		return LastResult{}, e
 	}
-	dir, _, e := k.GetStringValue("OutDir")
+	value, _, e := k.GetStringValue("LastResult")
 	k.Close()
 	if e != nil {
-		return "", ""
+		return LastResult{}, e
 	}
-	results, _ := filepath.Glob(filepath.Join(dir, name+"-*.json"))
-	xmls, _ := filepath.Glob(filepath.Join(dir, name+"-*.xml"))
-	results = append(results, xmls...)
-	if len(results) == 0 {
-		return "", ""
-	}
-	latest := results[0]
-	for _, p := range results[1:] {
-		a, _ := os.Stat(latest)
-		b, _ := os.Stat(p)
-		if a == nil || (b != nil && b.ModTime().After(a.ModTime())) {
-			latest = p
-		}
-	}
-	return latest, strings.TrimSuffix(latest, filepath.Ext(latest)) + ".log"
+	return DecodeLastResult(value)
 }
 func elevated() bool {
 	t, e := windows.OpenCurrentProcessToken()
@@ -475,7 +544,7 @@ func grantModify(path, account string) error {
 	if e != nil {
 		return e
 	}
-	entries := []windows.EXPLICIT_ACCESS{{AccessPermissions: windows.FILE_GENERIC_READ | windows.FILE_GENERIC_WRITE | windows.FILE_GENERIC_EXECUTE | windows.DELETE, AccessMode: windows.GRANT_ACCESS, Inheritance: windows.SUB_CONTAINERS_AND_OBJECTS_INHERIT, Trustee: windows.TRUSTEE{TrusteeForm: windows.TRUSTEE_IS_SID, TrusteeType: windows.TRUSTEE_IS_USER, TrusteeValue: windows.TrusteeValueFromSID(sid)}}}
+	entries := []windows.EXPLICIT_ACCESS{{AccessPermissions: windows.FILE_GENERIC_READ | windows.FILE_GENERIC_WRITE | windows.FILE_GENERIC_EXECUTE | windows.DELETE, AccessMode: windows.GRANT_ACCESS, Inheritance: windows.SUB_CONTAINERS_AND_OBJECTS_INHERIT, Trustee: windows.TRUSTEE{TrusteeForm: windows.TRUSTEE_IS_SID, TrusteeType: windows.TRUSTEE_IS_WELL_KNOWN_GROUP, TrusteeValue: windows.TrusteeValueFromSID(sid)}}}
 	sd, e := windows.BuildSecurityDescriptor(nil, nil, entries, nil, old)
 	if e != nil {
 		return e
