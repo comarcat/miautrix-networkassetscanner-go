@@ -12,6 +12,9 @@
 6. Tests never touch the network beyond `127.0.0.1` (with the hidden `--dev-allow-loopback` flag) and never need administrator rights. Windows-only tests skip on other OSes.
 7. Nothing is written to disk except `--out` and the service output folder.
 8. Branch `feat/go-cli-0.1.0`; each task is a local branch merged with `git merge --no-ff` after review. Nothing is pushed.
+9. `internal/model` holds plain Go types with no `json`/`xml` tags. `internal/output` owns serialization: it builds JSON and XML view structs from the model, flattens the `host` and `options` blocks into root attributes for XML, joins lists into comma-separated attributes, and formats times. Times are `time.Time` in the model and are written as UTC RFC 3339 with milliseconds.
+10. Errors: global errors live in the document's top-level `errors`; range and host errors live in their range's `errors`, with `scope` (`range` or `host`) and `target`. Hosts carry no error list of their own.
+11. `cmd/mnas-go` passes a `context.Context` cancelled on Ctrl+C (`signal.NotifyContext`) to every command.
 
 ## Tasks
 

@@ -10,7 +10,7 @@ Every command prints one document, in JSON (default) or XML (`--format xml`). Bo
 - **MAC addresses:** lower case, colon separated (`00:15:5d:01:02:03`).
 - **Device types:** `Unknown`, `WindowsWorkstation`, `WindowsServer`, `LinuxServer`, `Unix`, `VMwareHost`, `HyperVHost`, `Switch`, `Router`, `Firewall`, `WirelessAccessPoint`, `Printer`, `Nas`, `Ups`, `IpCamera`, `VoipPhone`, `IoT`, `VirtualMachine` (same names as `mnas`).
 - **Liveness methods:** `arp`, `icmp`, `tcp`, `dns`.
-- Every document carries `tool`, `version`, `command`, `startedAt`, `completedAt`, `durationMs` and a `host` block describing the machine that ran it.
+- Every document except `version` carries `tool`, `version`, `command`, `startedAt`, `completedAt`, `durationMs` and a `host` block describing the machine that ran it. The `bench` documents also carry an `options` block (JSON) whose fields are root attributes in XML.
 
 ## Common blocks
 
@@ -54,7 +54,8 @@ JSON:
         { "ip": "10.0.10.5", "alive": true, "methods": ["arp","icmp","tcp"], "mac": "00:15:5d:01:02:03", "macPrivate": false,
           "vendor": "Microsoft Corporation", "hostname": "srv01.lab.local", "type": "WindowsServer", "confidence": 80,
           "rttMs": 0.8, "openPorts": [135,445,3389], "refusedPorts": [22], "suspect": false }
-      ]
+      ],
+      "errors": [ { "scope": "host", "target": "10.0.10.9", "method": "dns", "message": "lookup timed out" } ]
     }
   ],
   "errors": []
@@ -119,7 +120,7 @@ JSON: `"neighbors": [{ "ip", "mac", "interface", "interfaceIndex", "state", "ven
 </bench>
 ```
 
-JSON: `"kind": "arp", "target", "addresses", "baseline", "runs": [{ "concurrency", "repeat", "durationMs", "found", "missedBaseline", "timeouts", "avgCallMs", "p95CallMs" }]`.
+JSON: `"kind": "arp", "target", "addresses", "baseline", "options": { "concurrencyLevels": [8,16], "repeat": 1, "timeoutMs": 1000, "redacted": false }, "runs": [{ "concurrency", "repeat", "durationMs", "found", "missedBaseline", "timeouts", "avgCallMs", "p95CallMs" }]`. In XML the options are root attributes: `concurrencyLevels="8,16" repeat="1" timeoutMs="1000" redacted="false"`.
 
 ## `bench rate`
 
@@ -131,13 +132,15 @@ JSON: `"kind": "arp", "target", "addresses", "baseline", "runs": [{ "concurrency
 </bench>
 ```
 
-JSON: `"kind": "rate", "targets", "addresses", "security": { "defenderVersion", "engineVersion", "signatureVersion", "realtime" }, "runs": [{ "method", "rate", "ports", "sent", "answered", "open", "refused", "durationMs", "actualRate", "events" }], "events": [{ "run", "time", "id", "level", "provider", "message" }]`. `run` in an event is the 1-based index of the run it fell in.
+JSON: `"kind": "rate", "targets", "addresses", "options": { "methods": ["icmp","tcp"], "rates": [100,200,500], "ports": [22,80,443], "timeoutMs": 1000, "events": true, "redacted": false }, "security": { "defenderVersion", "engineVersion", "signatureVersion", "realtime" }, "runs": [{ "method", "rate", "ports", "sent", "answered", "open", "refused", "durationMs", "actualRate", "events" }], "events": [{ "run", "time", "id", "level", "provider", "message" }]`. `run` in an event is the 1-based index of the run it fell in. In XML the options are root attributes (`methods="icmp,tcp" rates="100,200,500" ports="22,80,443" timeoutMs="1000" events="true" redacted="false"`).
 
 ## `version`
 
 ```xml
 <version tool="mnas-go" version="0.1.0" os="windows" arch="amd64" go="go1.27.5"/>
 ```
+
+`version` has no header fields, no `host` block and no `options`. JSON: `{ "tool": "mnas-go", "version": "0.1.0", "os": "windows", "arch": "amd64", "go": "go1.27.5" }`.
 
 ## Redaction (`--redact`)
 

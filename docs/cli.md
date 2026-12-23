@@ -28,7 +28,7 @@ Each target is one of: a single IPv4 address (`10.0.10.5`), a CIDR (`10.0.10.0/2
 ## Commands
 
 ### `mnas-go version`
-Prints `mnas-go 0.1.0 (<os>/<arch>, <go version>)`. With `--format json|xml`, prints the same as a document.
+Prints `mnas-go 0.1.0 (<os>/<arch>, <go version>)`. With `--format json|xml`, prints the same as a document. Takes `--out` like every other command. `mnas-go <command> --help` prints that command's usage on stdout and exits 0.
 
 ### `mnas-go interfaces`
 Lists the host's network interfaces: name, index, MAC, type, up/down, IPv4 addresses with prefix, gateways. Shows which LANs/VLANs the host has an address in.
@@ -58,7 +58,7 @@ Reads the host's neighbor table (Windows `GetIpNetTable2`, Linux `/proc/net/arp`
 
 **Liveness.** A host is alive when ARP resolves its MAC, ICMP answers, or a TCP port is open or actively refuses the connection. A refusal alone on a routed range can come from a firewall; see `--refusal-threshold`.
 
-A failure on one host is recorded in that host's `errors` and never stops the scan.
+A failure on one host is recorded as an error with `scope="host"` in its range's `errors` and never stops the scan.
 
 ### `mnas-go bench arp <cidr>`
 Measures `SendARP` (Windows only) over an on-link range.
