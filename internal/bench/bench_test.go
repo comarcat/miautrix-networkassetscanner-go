@@ -4,6 +4,7 @@ import (
 	"context"
 	"net"
 	"net/netip"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -44,5 +45,29 @@ func TestRateTCPFiftyLocalProbesAt100PerSecond(t *testing.T) {
 	}
 	if r.ActualRate < 75 || r.ActualRate > 125 {
 		t.Fatalf("actualRate %.1f outside 25%% of 100", r.ActualRate)
+	}
+}
+func TestArpConcurrencyHeldUntilCallReturns(t *testing.T) {
+	const n = 4
+	var active, maxActive atomic.Int32
+	addrs := make([]netip.Addr, 12)
+	for i := range addrs {
+		addrs[i] = netip.AddrFrom4([4]byte{10, 0, 0, byte(i + 1)})
+	}
+	send := func(context.Context, netip.Addr) (string, error) {
+		now := active.Add(1)
+		for {
+			old := maxActive.Load()
+			if now <= old || maxActive.CompareAndSwap(old, now) {
+				break
+			}
+		}
+		time.Sleep(15 * time.Millisecond)
+		active.Add(-1)
+		return "00:11:22:33:44:55", nil
+	}
+	ArpWith(context.Background(), addrs, nil, n, 1, time.Second, send)
+	if got := maxActive.Load(); got != n {
+		t.Fatalf("maximum concurrent calls=%d, want %d", got, n)
 	}
 }

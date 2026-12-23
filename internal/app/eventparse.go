@@ -1,9 +1,11 @@
 package app
 
 import (
+	"bytes"
 	"encoding/xml"
 	"fmt"
 	"github.com/comarcat/miautrix-network-asset-scanner/src/Miautrix.NetworkScanner.Cli.Go/internal/model"
+	"io"
 	"strings"
 	"time"
 )
@@ -28,15 +30,25 @@ func parseRenderedEvents(b []byte) ([]model.BenchEvent, error) {
 	if strings.TrimSpace(string(b)) == "" {
 		return []model.BenchEvent{}, nil
 	}
-	var root struct {
-		Events []rendered `xml:"Event"`
-	}
-	if e := xml.Unmarshal(b, &root); e != nil {
-		return nil, e
-	}
 	out := []model.BenchEvent{}
 	levels := map[int]string{1: "critical", 2: "error", 3: "warning", 4: "information", 5: "verbose"}
-	for _, x := range root.Events {
+	d := xml.NewDecoder(bytes.NewReader(b))
+	for {
+		tok, e := d.Token()
+		if e == io.EOF {
+			break
+		}
+		if e != nil {
+			return nil, e
+		}
+		start, ok := tok.(xml.StartElement)
+		if !ok || start.Name.Local != "Event" {
+			continue
+		}
+		var x rendered
+		if e := d.DecodeElement(&x, &start); e != nil {
+			return nil, e
+		}
 		t, e := time.Parse(time.RFC3339Nano, x.System.Time.System)
 		if e != nil {
 			return nil, fmt.Errorf("parse event time: %w", e)

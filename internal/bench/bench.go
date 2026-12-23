@@ -39,6 +39,10 @@ func Percentile(x []float64, p float64) float64 {
 	return v[i]
 }
 func Arp(ctx context.Context, addrs []netip.Addr, baseline map[string]bool, n, repeat int, timeout time.Duration) model.BenchArpRun {
+	return ArpWith(ctx, addrs, baseline, n, repeat, timeout, func(_ context.Context, ip netip.Addr) (string, error) { return probe.SendARPSync(ip) })
+}
+
+func ArpWith(ctx context.Context, addrs []netip.Addr, baseline map[string]bool, n, repeat int, timeout time.Duration, send func(context.Context, netip.Addr) (string, error)) model.BenchArpRun {
 	jobs := make(chan netip.Addr)
 	out := make(chan arpResult, len(addrs))
 	start := time.Now()
@@ -49,9 +53,7 @@ func Arp(ctx context.Context, addrs []netip.Addr, baseline map[string]bool, n, r
 			defer wg.Done()
 			for ip := range jobs {
 				t := time.Now()
-				c, cancel := context.WithTimeout(ctx, timeout)
-				mac, _ := probe.ARP(c, ip, timeout, noop{})
-				cancel()
+				mac, _ := send(ctx, ip)
 				out <- arpResult{ip, mac, float64(time.Since(t).Microseconds()) / 1000}
 			}
 		}()
@@ -70,7 +72,7 @@ func Arp(ctx context.Context, addrs []netip.Addr, baseline map[string]bool, n, r
 		if x.mac != "" {
 			r.Found++
 			found[x.ip.String()] = true
-		} else {
+		} else if x.ms > float64(timeout.Microseconds())/1000 {
 			r.Timeouts++
 		}
 	}
