@@ -8,6 +8,9 @@ import (
 
 func Reach(ifaces []model.Interface, first, last netip.Addr) (model.Reach, int, string, bool) {
 	for _, i := range ifaces {
+		if !i.Up {
+			continue
+		}
 		for _, s := range i.IPv4 {
 			p, e := netip.ParsePrefix(s)
 			if e == nil && p.Contains(first) && p.Contains(last) {

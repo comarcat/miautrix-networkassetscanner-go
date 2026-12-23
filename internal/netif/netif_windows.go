@@ -16,9 +16,11 @@ import (
 
 func List(ctx context.Context) ([]model.Interface, error) {
 	size := uint32(15000)
+	var storage []uint64
 	var buf []byte
-	for {
-		buf = make([]byte, size)
+	for attempt := 0; attempt < 5; attempt++ {
+		storage = make([]uint64, (int(size)+7)/8)
+		buf = unsafe.Slice((*byte)(unsafe.Pointer(&storage[0])), len(storage)*8)
 		err := windows.GetAdaptersAddresses(windows.AF_UNSPEC, windows.GAA_FLAG_INCLUDE_GATEWAYS, 0, (*windows.IpAdapterAddresses)(unsafe.Pointer(&buf[0])), &size)
 		if err == windows.ERROR_BUFFER_OVERFLOW {
 			continue
@@ -28,15 +30,22 @@ func List(ctx context.Context) ([]model.Interface, error) {
 		}
 		break
 	}
+	if len(buf) == 0 {
+		return nil, errors.New("GetAdaptersAddresses buffer retry limit exceeded")
+	}
 	var out []model.Interface
 	for a := (*windows.IpAdapterAddresses)(unsafe.Pointer(&buf[0])); a != nil; a = a.Next {
 		if e := ctx.Err(); e != nil {
 			return nil, e
 		}
 		name := windows.UTF16PtrToString(a.FriendlyName)
-		m := model.Interface{Name: name, Index: int(a.IfIndex), MAC: strings.ToLower(net.HardwareAddr(a.PhysicalAddress[:a.PhysicalAddressLength]).String()), Up: a.OperStatus == windows.IfOperStatusUp, MTU: int(a.Mtu), Type: model.InterfaceOther}
+		idx := a.IfIndex
+		if idx == 0 {
+			idx = a.Ipv6IfIndex
+		}
+		m := model.Interface{Name: name, Index: int(idx), MAC: strings.ToLower(net.HardwareAddr(a.PhysicalAddress[:a.PhysicalAddressLength]).String()), Up: a.OperStatus == windows.IfOperStatusUp, MTU: int(a.Mtu), Type: model.InterfaceOther}
 		switch a.IfType {
-		case 6:
+		case 6, 62, 69, 117:
 			m.Type = model.InterfaceEthernet
 		case 71:
 			m.Type = model.InterfaceWiFi
@@ -54,7 +63,7 @@ func List(ctx context.Context) ([]model.Interface, error) {
 			}
 		}
 		for g := a.FirstGatewayAddress; g != nil; g = g.Next {
-			ip, _ := sockaddrPrefix(&g.Address, 0)
+			ip, _ := sockaddrPrefix(&g.Address, -1)
 			if ip.IsValid() {
 				m.Gateways = append(m.Gateways, ip.String())
 			}
@@ -79,7 +88,7 @@ func sockaddrPrefix(s *windows.SocketAddress, bits int) (netip.Addr, string) {
 	if !a.IsValid() {
 		return a, ""
 	}
-	if bits == 0 {
+	if bits < 0 {
 		return a, a.String()
 	}
 	return a, netip.PrefixFrom(a, bits).String()
@@ -99,9 +108,9 @@ func BestInterface(ctx context.Context, dst netip.Addr) (int, error) {
 	}
 	sa.Addr = dst.As4()
 	var idx uint32
-	r, _, e := getBest.Call(uintptr(unsafe.Pointer(&sa)), uintptr(unsafe.Pointer(&idx)))
+	r, _, _ := getBest.Call(uintptr(unsafe.Pointer(&sa)), uintptr(unsafe.Pointer(&idx)))
 	if r != 0 {
-		return 0, e
+		return 0, windows.Errno(r)
 	}
 	return int(idx), nil
 }
