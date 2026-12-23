@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"runtime"
 	"strings"
 
@@ -38,11 +39,51 @@ func (f outputFlags) open(w io.Writer) (io.Writer, func() error, error) {
 	if *f.path == "" {
 		return w, func() error { return nil }, nil
 	}
-	x, e := os.Create(*f.path)
+	dir := filepath.Dir(*f.path)
+	x, e := os.CreateTemp(dir, ".mnas-go-*.tmp")
 	if e != nil {
 		return nil, nil, e
 	}
-	return x, x.Close, nil
+	tracked := &checkedWriter{file: x}
+	done := false
+	finish := func() error {
+		if done {
+			return nil
+		}
+		done = true
+		closeErr := x.Close()
+		if tracked.err != nil || !tracked.written {
+			_ = os.Remove(x.Name())
+			return tracked.err
+		}
+		if closeErr != nil {
+			_ = os.Remove(x.Name())
+			return closeErr
+		}
+		if err := os.Rename(x.Name(), *f.path); err != nil {
+			_ = os.Remove(x.Name())
+			return err
+		}
+		return nil
+	}
+	return tracked, finish, nil
+}
+
+type checkedWriter struct {
+	file    *os.File
+	err     error
+	written bool
+}
+
+func (w *checkedWriter) Write(p []byte) (int, error) {
+	n, e := w.file.Write(p)
+	if n > 0 {
+		w.written = true
+	}
+	if e != nil {
+		w.err = e
+	}
+	return n, e
 }
 
 func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
@@ -230,7 +271,7 @@ func commandUsage(c string) string {
 	case "interfaces":
 		return "mnas-go interfaces [--format json|xml] [--out path] [--redact]"
 	case "neighbors":
-		return "mnas-go neighbors [--interface name|index] [--format json|xml] [--out path] [--redact]"
+		return "mnas-go neighbors [--interface name|index] [--oui-file path] [--format json|xml] [--out path] [--redact]"
 	case "scan":
 		return "mnas-go scan <targets...> [--targets-file path] [--exclude targets] [--methods list] [--ports list] [--rate n] [--concurrency n] [--timeout duration] [--retries n] [--oui-file path] [--refusal-threshold n] [--all] [--redact] [--format json|xml] [--out path]"
 	default:

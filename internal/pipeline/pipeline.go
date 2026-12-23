@@ -21,6 +21,7 @@ type RangeInput struct {
 	IfIndex int
 	IfName  string
 	Addrs   []netip.Addr
+	NoARP   bool
 }
 type Config struct {
 	Ranges            []RangeInput
@@ -167,7 +168,7 @@ func runHost(ctx context.Context, c Config, in RangeInput, l probe.Limiter, h *p
 		}
 		return false
 	}
-	if enabled(model.MethodARP) && in.Reach == model.ReachOnlink && !arpDisabled.Load() {
+	if enabled(model.MethodARP) && in.Reach == model.ReachOnlink && !in.NoARP && !arpDisabled.Load() {
 		for a := 0; a <= c.Retries; a++ {
 			s, e := c.Probes.ARP(ctx, h.IP, c.Timeout, l)
 			if errors.Is(e, probe.ErrNotSupported) {

@@ -68,6 +68,22 @@ func TestArpSkippedRouted(t *testing.T) {
 	}
 }
 
+func TestArpSkippedWhenNoARP(t *testing.T) {
+	var calls atomic.Int32
+	p := probe.Defaults()
+	p.ARP = func(context.Context, netip.Addr, time.Duration, probe.Limiter) (string, error) {
+		calls.Add(1)
+		return "aa:bb:cc:dd:ee:ff", nil
+	}
+	_, _, err := Run(context.Background(), Config{Ranges: []RangeInput{{Reach: model.ReachOnlink, NoARP: true, Addrs: []netip.Addr{netip.MustParseAddr("127.0.0.1")}}}, Methods: []string{"arp"}, Rate: 10, Concurrency: 1, Timeout: time.Second, Probes: p})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if calls.Load() != 0 {
+		t.Fatal("ARP ran for NoARP range")
+	}
+}
+
 func testConfig(ranges []RangeInput, methods []string, p probe.Probes) Config {
 	return Config{Ranges: ranges, Methods: methods, Rate: 10000, Concurrency: 4, Timeout: time.Second, Probes: p}
 }

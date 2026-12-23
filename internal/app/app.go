@@ -36,17 +36,18 @@ func Interfaces(ctx context.Context) (any, error) {
 }
 func Neighbors(ctx context.Context, filter, ouiFile string) (any, error) {
 	start := time.Now().UTC()
+	var o *classify.OUI
+	var e error
+	if ouiFile != "" {
+		o, e = classify.LoadOUIFile(ouiFile)
+		if e != nil {
+			return nil, UsageError{e}
+		}
+	}
 	h, hostErrors := hostinfo.Current()
 	ns, e := neighbors.Read(ctx, filter)
 	if e != nil {
 		return nil, e
-	}
-	var o *classify.OUI
-	if ouiFile != "" {
-		o, e = classify.LoadOUIFile(ouiFile)
-		if e != nil {
-			return nil, e
-		}
 	}
 	for i := range ns {
 		ns[i].Vendor = o.Vendor(ns[i].MAC)
@@ -64,6 +65,34 @@ type ScanOptions struct {
 
 func Scan(ctx context.Context, o ScanOptions) (any, error) {
 	start := time.Now().UTC()
+	methods := split(o.Methods)
+	methodSet := map[string]bool{"arp": true, "icmp": true, "tcp": true, "dns": true}
+	if len(methods) == 0 {
+		return nil, UsageError{fmt.Errorf("methods must not be empty")}
+	}
+	for _, m := range methods {
+		if !methodSet[m] {
+			return nil, UsageError{fmt.Errorf("invalid method %q", m)}
+		}
+	}
+	if o.Rate <= 0 || o.Concurrency <= 0 || o.Retries < 0 || o.RefusalThreshold < 0 || o.RefusalThreshold > 1 {
+		return nil, UsageError{fmt.Errorf("invalid scan options")}
+	}
+	dur, e := time.ParseDuration(o.Timeout)
+	if e != nil || dur <= 0 {
+		return nil, UsageError{fmt.Errorf("invalid timeout %q", o.Timeout)}
+	}
+	ps, e := parsePorts(o.Ports)
+	if e != nil {
+		return nil, UsageError{e}
+	}
+	var oui *classify.OUI
+	if o.OUIFile != "" {
+		oui, e = classify.LoadOUIFile(o.OUIFile)
+		if e != nil {
+			return nil, UsageError{e}
+		}
+	}
 	tokens := append([]string{}, o.Targets...)
 	if o.TargetsFile != "" {
 		x, e := targets.ReadFile(o.TargetsFile)
@@ -88,37 +117,25 @@ func Scan(ctx context.Context, o ScanOptions) (any, error) {
 	if e != nil {
 		return nil, e
 	}
-	methods := split(o.Methods)
-	ps, e := parsePorts(o.Ports)
-	if e != nil {
-		return nil, UsageError{e}
-	}
-	dur, e := time.ParseDuration(o.Timeout)
-	if e != nil || dur <= 0 {
-		return nil, UsageError{fmt.Errorf("invalid timeout %q", o.Timeout)}
-	}
-	var oui *classify.OUI
-	if o.OUIFile != "" {
-		oui, e = classify.LoadOUIFile(o.OUIFile)
-		if e != nil {
-			return nil, UsageError{e}
-		}
-	}
 	inputs := make([]pipeline.RangeInput, 0, len(rs))
+	resolveErrors := map[string]model.Error{}
 	for _, r := range rs {
 		reach, idx, name, re := netif.Resolve(ctx, ifs, r.First, r.Last)
 		if re != nil {
+			resolveErrors[r.Target] = model.Error{Scope: model.ScopeRange, Target: r.Target, Message: re.Error()}
+			inputs = append(inputs, pipeline.RangeInput{Target: r.Target, Addrs: nil})
 			continue
 		}
+		noARP := false
 		if reach == model.ReachOnlink {
 			for _, in := range ifs {
 				if in.Index == idx && in.Type == model.InterfaceLoopback {
-					reach = model.ReachRouted
+					noARP = true
 					break
 				}
 			}
 		}
-		inputs = append(inputs, pipeline.RangeInput{Target: r.Target, Reach: reach, IfIndex: idx, IfName: name, Addrs: r.Addrs})
+		inputs = append(inputs, pipeline.RangeInput{Target: r.Target, Reach: reach, IfIndex: idx, IfName: name, Addrs: r.Addrs, NoARP: noARP})
 	}
 	results, global, e := pipeline.Run(ctx, pipeline.Config{Ranges: inputs, Methods: methods, Ports: ps, Rate: o.Rate, Concurrency: o.Concurrency, Timeout: dur, Retries: o.Retries, RefusalThreshold: o.RefusalThreshold})
 	if e != nil {
@@ -133,6 +150,9 @@ func Scan(ctx context.Context, o ScanOptions) (any, error) {
 	identity := map[string]bool{}
 	for _, r := range results {
 		mr := model.Range{Target: r.Input.Target, Interface: r.Input.IfName, InterfaceIndex: r.Input.IfIndex, Reach: r.Input.Reach, Addresses: len(r.Input.Addrs), Alive: len(r.Hosts), RefusalRatio: r.RefusalRatio, SuspectRefusals: r.SuspectRefusals, DurationMs: r.Duration.Milliseconds(), Errors: r.Errors}
+		if er, ok := resolveErrors[r.Input.Target]; ok {
+			mr.Errors = append(mr.Errors, er)
+		}
 		for _, a := range r.Unanswered {
 			if o.All {
 				mr.Hosts = append(mr.Hosts, model.HostResult{IP: a.String(), Alive: false})
@@ -150,12 +170,20 @@ func Scan(ctx context.Context, o ScanOptions) (any, error) {
 				identity[key] = true
 			}
 		}
+		sortHostResults(mr.Hosts)
 		report.Ranges = append(report.Ranges, mr)
 	}
-	if o.Redact {
-		return report, nil
-	}
 	return report, nil
+}
+func sortHostResults(hosts []model.HostResult) {
+	sort.Slice(hosts, func(i, j int) bool {
+		a, ea := netip.ParseAddr(hosts[i].IP)
+		b, eb := netip.ParseAddr(hosts[j].IP)
+		if ea == nil && eb == nil {
+			return a.Compare(b) < 0
+		}
+		return hosts[i].IP < hosts[j].IP
+	})
 }
 func split(s string) []string {
 	var o []string
