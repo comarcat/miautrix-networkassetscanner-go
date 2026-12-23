@@ -1,21 +1,30 @@
 // Package classify loads IEEE OUI assignments, normalizes MAC addresses, and classifies
-// devices using the same first-match rule order as the C# fingerprinter. Confidence is
-// 80 for vendor-and-port rules, 60 for port rules, 50 for vendor or MAC rules, 40 for
-// hostname-assisted rules, and 0 for Unknown.
+// devices using the same first-match rule order as the C# fingerprinter. The C# WMI
+// OsProductType rules are omitted because mnas-go does not collect WMI data. MA-M and
+// MA-S OUI assignments are supported as an extension to the C# six-digit loader.
+// Confidence is 80 for combined vendor and port rules, 60 for ports-only, 50 for
+// vendor- or MAC-only rules, 60 for hostname-assisted Windows server rules, and 0 for
+// Unknown; the hostname evidence does not lower confidence below the workstation rule.
 package classify
 
 import (
 	"encoding/csv"
+	"fmt"
 	"io"
 	"net/netip"
 	"os"
 	"strings"
+
+	"github.com/comarcat/miautrix-network-asset-scanner/src/Miautrix.NetworkScanner.Cli.Go/internal/model"
 )
 
 type OUI struct{ vendors map[string]string }
 
 func LoadOUI(r io.Reader) (*OUI, error) {
-	rows, err := csv.NewReader(r).ReadAll()
+	reader := csv.NewReader(r)
+	reader.FieldsPerRecord = -1
+	reader.LazyQuotes = true
+	rows, err := reader.ReadAll()
 	if err != nil {
 		return nil, err
 	}
@@ -25,12 +34,15 @@ func LoadOUI(r io.Reader) (*OUI, error) {
 	}
 	headers := make(map[string]int)
 	for i, h := range rows[0] {
+		if i == 0 {
+			h = strings.TrimPrefix(h, "\uFEFF")
+		}
 		headers[strings.TrimSpace(h)] = i
 	}
 	ai, aok := headers["Assignment"]
 	oi, ook := headers["Organization Name"]
 	if !aok || !ook {
-		return o, nil
+		return nil, fmt.Errorf("OUI CSV is missing required Assignment or Organization Name header")
 	}
 	for _, row := range rows[1:] {
 		if ai >= len(row) || oi >= len(row) {
@@ -74,7 +86,7 @@ func (o *OUI) Vendor(mac string) string {
 		return ""
 	}
 	hex := strings.ReplaceAll(normalized, ":", "")
-	for _, size := range []int{6, 7, 9} {
+	for _, size := range []int{9, 7, 6} {
 		if v := o.vendors[strings.ToUpper(hex[:size])]; v != "" {
 			return v
 		}
@@ -94,6 +106,16 @@ func NormalizeMAC(s string) (string, bool) {
 		}
 	}
 	if len(hex) != 12 {
+		return "", false
+	}
+	allZero := true
+	for _, c := range hex {
+		if c != '0' {
+			allZero = false
+			break
+		}
+	}
+	if allZero {
 		return "", false
 	}
 	lower := strings.ToLower(string(hex))
@@ -148,39 +170,39 @@ func Classify(in Input) (string, int) {
 		}
 		return false
 	}
-	mac := strings.ToLower(in.MAC)
-	windowsPorts := has(3389) || has(135, 445)
+	mac, _ := NormalizeMAC(in.MAC)
+	windowsPorts := has(3389) || (has(135) && has(445))
 	switch {
 	case strings.HasPrefix(mac, "00:50:56") || strings.HasPrefix(mac, "00:0c:29") || strings.HasPrefix(mac, "00:15:5d"):
-		return "VirtualMachine", 50
+		return model.DeviceVirtualMachine, 50
 	case has(902):
-		return "VMwareHost", 60
+		return model.DeviceVMwareHost, 60
 	case vendor("Fortinet", "Palo Alto", "SonicWall", "WatchGuard"):
-		return "Firewall", 50
+		return model.DeviceFirewall, 50
 	case vendor("Ubiquiti", "Aruba", "Ruckus"):
-		return "WirelessAccessPoint", 50
+		return model.DeviceWirelessAccessPoint, 50
 	case vendor("Synology", "QNAP"):
-		return "Nas", 50
+		return model.DeviceNas, 50
 	case vendor("American Power Conversion", "Schneider Electric", "Eaton"):
-		return "Ups", 50
+		return model.DeviceUps, 50
 	case vendor("Hikvision", "Axis Communications", "Dahua"):
-		return "IpCamera", 50
+		return model.DeviceIpCamera, 50
 	case vendor("Yealink", "Polycom", "Grandstream"):
-		return "VoipPhone", 50
+		return model.DeviceVoipPhone, 50
 	case has(9100) || vendor("Brother", "Lexmark", "Kyocera", "Xerox"):
-		return "Printer", confidence(vendor("Brother", "Lexmark", "Kyocera", "Xerox"), has(9100))
+		return model.DevicePrinter, confidence(vendor("Brother", "Lexmark", "Kyocera", "Xerox"), has(9100))
 	case vendor("MikroTik"):
-		return "Router", 50
+		return model.DeviceRouter, 50
 	case vendor("Cisco", "Juniper") && has(161, 22, 23):
-		return "Switch", 80
+		return model.DeviceSwitch, 80
 	case windowsPorts && in.Hostname != "" && serverHostname(in.Hostname):
-		return "WindowsServer", 40
+		return model.DeviceWindowsServer, 60
 	case windowsPorts:
-		return "WindowsWorkstation", 60
+		return model.DeviceWindowsWorkstation, 60
 	case has(22) && !has(135, 445, 3389):
-		return "LinuxServer", 60
+		return model.DeviceLinuxServer, 60
 	default:
-		return "Unknown", 0
+		return model.DeviceUnknown, 0
 	}
 }
 func confidence(vendor, ports bool) int {
@@ -204,8 +226,13 @@ func serverHostname(s string) bool {
 
 // IdentityKey keeps randomized/private MAC addresses from splitting or merging host
 // identities across observations; those addresses are not stable identifiers, so IP is used.
+// It also uses IP for invalid MACs, including all-zero and broadcast addresses, and returns
+// an empty key when the fallback IP is invalid.
 func IdentityKey(mac string, ip netip.Addr) string {
-	if normalized, ok := NormalizeMAC(mac); ok && !IsPrivateMAC(normalized) {
+	if !ip.IsValid() {
+		return ""
+	}
+	if normalized, ok := NormalizeMAC(mac); ok && normalized != "ff:ff:ff:ff:ff:ff" && !IsPrivateMAC(normalized) {
 		return "mac:" + normalized
 	}
 	return "ip:" + ip.String()
