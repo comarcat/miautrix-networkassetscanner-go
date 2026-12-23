@@ -134,6 +134,8 @@ JSON: `"kind": "arp", "target", "addresses", "baseline", "options": { "concurren
 
 JSON: `"kind": "rate", "targets", "addresses", "options": { "methods": ["icmp","tcp"], "rates": [100,200,500], "ports": [22,80,443], "timeoutMs": 1000, "events": true, "redacted": false }, "security": { "defenderVersion", "engineVersion", "signatureVersion", "realtime" }, "runs": [{ "method", "rate", "ports", "sent", "answered", "open", "refused", "durationMs", "actualRate", "events" }], "events": [{ "run", "time", "id", "level", "provider", "message" }]`. `run` in an event is the 1-based index of the run it fell in. In XML the options are root attributes (`methods="icmp,tcp" rates="100,200,500" ports="22,80,443" timeoutMs="1000" events="true" redacted="false"`).
 
+`durationMs` is the total wall-clock duration of a run, including probe waits. `actualRate` is the number of successfully sent probes divided by the elapsed time between the first and last send timestamps, rounded to one decimal place. ICMP runs omit the `ports` field.
+
 ## `version`
 
 ```xml

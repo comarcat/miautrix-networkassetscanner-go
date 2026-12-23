@@ -39,7 +39,7 @@ func TestRateTCPFiftyLocalProbesAt100PerSecond(t *testing.T) {
 			ports[i] = closedPort
 		}
 	}
-	r := Rate(context.Background(), "tcp", 100, []netip.Addr{netip.MustParseAddr("127.0.0.1")}, ports, time.Second)
+	r, _ := Rate(context.Background(), "tcp", 100, []netip.Addr{netip.MustParseAddr("127.0.0.1")}, ports, time.Second)
 	if r.Sent != 50 || r.Open != 25 || r.Refused != 25 {
 		t.Fatalf("counts: %+v", r)
 	}

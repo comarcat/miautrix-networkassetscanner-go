@@ -264,6 +264,9 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 	closeOut = func() error { return nil }
+	if ctx.Err() != nil {
+		return 1
+	}
 	return 0
 }
 func moveScanFlags(args []string) []string {

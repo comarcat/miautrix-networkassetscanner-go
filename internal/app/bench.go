@@ -40,7 +40,7 @@ func Bench(ctx context.Context, o BenchOptions) (any, error) {
 	if len(es) > 0 {
 		return nil, UsageError{errorsJoin(es)}
 	}
-	ifs, e := netif.List(ctx)
+	ifs, e := netif.List(context.Background())
 	if e != nil {
 		return nil, e
 	}
@@ -56,43 +56,59 @@ func Bench(ctx context.Context, o BenchOptions) (any, error) {
 		if len(rs) != 1 || !strings.Contains(rs[0].Target, "/") {
 			return nil, UsageError{fmt.Errorf("bench arp requires one CIDR")}
 		}
-		reach, _, _, e := netif.Resolve(ctx, ifs, rs[0].First, rs[0].Last)
-		if e != nil || reach != model.ReachOnlink {
-			return nil, UsageError{fmt.Errorf("bench arp range must be on-link")}
-		}
 		levels := []int{}
 		for _, v := range split(o.Concurrency) {
-			n, er := strconv.Atoi(v)
-			if er != nil || n < 1 {
+			n, pe := strconv.Atoi(v)
+			if pe != nil || n < 1 {
 				return nil, UsageError{fmt.Errorf("invalid concurrency %q", v)}
 			}
 			levels = append(levels, n)
 		}
+		if len(levels) == 0 {
+			return nil, UsageError{fmt.Errorf("concurrency must not be empty")}
+		}
+		if hasDuplicateInts(levels) {
+			return nil, UsageError{fmt.Errorf("duplicate concurrency value")}
+		}
+		reach, _, _, er := netif.Resolve(ctx, ifs, rs[0].First, rs[0].Last)
+		if er != nil || reach != model.ReachOnlink {
+			return nil, UsageError{fmt.Errorf("bench arp range must be on-link")}
+		}
 		if o.Repeat < 1 {
 			return nil, UsageError{fmt.Errorf("repeat must be positive")}
 		}
-		base := map[string]bool{}
-		ns, er := neighbors.Read(ctx, "")
-		if er == nil {
-			for _, n := range ns {
-				ip, pe := netip.ParseAddr(n.IP)
-				if pe == nil && ip.Compare(rs[0].First) >= 0 && ip.Compare(rs[0].Last) <= 0 && n.MAC != "" && (n.State == model.NeighborReachable || n.State == model.NeighborStale || n.State == model.NeighborDelay || n.State == model.NeighborProbe || n.State == model.NeighborPermanent) {
-					base[n.IP] = true
-				}
-			}
-		}
-		rep := model.BenchArpReport{Document: header("bench", start), Host: h, Kind: model.BenchARP, Target: rs[0].Target, Addresses: len(addrs), Baseline: len(base), Options: model.BenchOptions{ConcurrencyLevels: levels, Repeat: o.Repeat, TimeoutMs: dur.Milliseconds(), Redacted: o.Redact}}
-		rep.Errors = append(rep.Errors, hostErrors...)
-		if er != nil {
-			rep.Errors = append(rep.Errors, model.Error{Scope: model.ScopeGlobal, Message: "read neighbor baseline: " + er.Error()})
-		}
+		rep := model.BenchArpReport{Document: header("bench", start), Host: h, Kind: model.BenchARP, Target: rs[0].Target, Addresses: len(addrs), Options: model.BenchOptions{ConcurrencyLevels: levels, Repeat: o.Repeat, TimeoutMs: dur.Milliseconds(), Redacted: o.Redact}, Errors: append([]model.Error{}, hostErrors...)}
 		for _, n := range levels {
 			for i := 1; i <= o.Repeat; i++ {
+				if ctx.Err() != nil {
+					break
+				}
+				base := map[string]bool{}
+				ns, ne := neighbors.Read(ctx, "")
+				if ne != nil {
+					rep.Errors = append(rep.Errors, model.Error{Scope: model.ScopeGlobal, Message: "read neighbor baseline: " + ne.Error()})
+				} else {
+					for _, v := range ns {
+						ip, pe := netip.ParseAddr(v.IP)
+						if pe == nil && ip.Compare(rs[0].First) >= 0 && ip.Compare(rs[0].Last) <= 0 && v.MAC != "" && (v.State == model.NeighborReachable || v.State == model.NeighborStale || v.State == model.NeighborDelay || v.State == model.NeighborProbe || v.State == model.NeighborPermanent) {
+							base[v.IP] = true
+						}
+					}
+				}
+				if len(rep.Runs) == 0 {
+					rep.Baseline = len(base)
+				}
 				rep.Runs = append(rep.Runs, bench.Arp(ctx, addrs, base, n, i, dur))
-				if cool > 0 {
-					time.Sleep(cool)
+				if !waitCooldown(ctx, cool) {
+					break
 				}
 			}
+			if ctx.Err() != nil {
+				break
+			}
+		}
+		if ctx.Err() != nil {
+			rep.Errors = append(rep.Errors, model.Error{Scope: model.ScopeGlobal, Message: "interrupted"})
 		}
 		rep.CompletedAt = time.Now().UTC()
 		rep.DurationMs = time.Since(start).Milliseconds()
@@ -100,54 +116,103 @@ func Bench(ctx context.Context, o BenchOptions) (any, error) {
 	}
 	methods := split(o.Methods)
 	rates := []int{}
-	for _, s := range split(o.Rates) {
-		n, er := strconv.Atoi(s)
-		if er != nil {
-			return nil, UsageError{fmt.Errorf("invalid rate %q", s)}
+	for _, v := range split(o.Rates) {
+		n, pe := strconv.Atoi(v)
+		if pe != nil {
+			return nil, UsageError{fmt.Errorf("invalid rate %q", v)}
 		}
 		rates = append(rates, n)
 	}
-	ports, e := parsePorts(o.Ports)
-	if e != nil {
-		return nil, UsageError{e}
+	if len(rates) == 0 {
+		return nil, UsageError{fmt.Errorf("rates must not be empty")}
 	}
-	if e = bench.ValidateRate(methods, rates, ports); e != nil {
-		return nil, UsageError{e}
+	if hasDuplicateInts(rates) {
+		return nil, UsageError{fmt.Errorf("duplicate rate value")}
 	}
-	rep := model.BenchRateReport{Document: header("bench", start), Host: h, Kind: model.BenchRate, Targets: strings.Join(o.Targets, ","), Addresses: len(addrs), Options: model.BenchOptions{Methods: methods, Rates: rates, Ports: ports, TimeoutMs: dur.Milliseconds(), Events: o.Events, Redacted: o.Redact}}
-	rep.Errors = append(rep.Errors, hostErrors...)
+	ports, pe := parsePorts(o.Ports)
+	if pe != nil {
+		return nil, UsageError{pe}
+	}
+	if hasMethod(methods, "tcp") && len(ports) == 0 {
+		return nil, UsageError{fmt.Errorf("ports must not be empty for tcp")}
+	}
+	if pe = bench.ValidateRate(methods, rates, ports); pe != nil {
+		return nil, UsageError{pe}
+	}
+	rep := model.BenchRateReport{Document: header("bench", start), Host: h, Kind: model.BenchRate, Targets: strings.Join(o.Targets, ","), Addresses: len(addrs), Options: model.BenchOptions{Methods: methods, Rates: rates, Ports: ports, TimeoutMs: dur.Milliseconds(), Events: o.Events, Redacted: o.Redact}, Errors: append([]model.Error{}, hostErrors...)}
 	if runtime.GOOS == "windows" {
 		sec, errs := windowsSecurity()
 		rep.Security = sec
 		rep.Errors = append(rep.Errors, errs...)
 	}
-	windowsRunStart := []time.Time{}
-	windowsRunEnd := []time.Time{}
+	starts := []time.Time{}
+	ends := []time.Time{}
 	for _, m := range methods {
 		for _, n := range rates {
-			runStart := time.Now().UTC()
-			r := bench.Rate(ctx, m, n, addrs, ports, dur)
-			rep.Runs = append(rep.Runs, r)
-			if cool > 0 {
-				time.Sleep(cool)
+			if ctx.Err() != nil {
+				break
 			}
-			windowsRunStart = append(windowsRunStart, runStart)
-			windowsRunEnd = append(windowsRunEnd, time.Now().UTC())
+			beg := time.Now().UTC()
+			r, errs := bench.Rate(ctx, m, n, addrs, ports, dur)
+			rep.Runs = append(rep.Runs, r)
+			rep.Errors = append(rep.Errors, errs...)
+			if !waitCooldown(ctx, cool) {
+				starts = append(starts, beg)
+				ends = append(ends, time.Now().UTC())
+				break
+			}
+			starts = append(starts, beg)
+			ends = append(ends, time.Now().UTC())
+		}
+		if ctx.Err() != nil {
+			break
 		}
 	}
-	if runtime.GOOS == "windows" && o.Events && len(windowsRunStart) > 0 {
-		events, eventErr := readDefenderEvents(ctx, windowsRunStart[0], windowsRunEnd[len(windowsRunEnd)-1])
-		if eventErr != nil {
-			rep.Errors = append(rep.Errors, model.Error{Scope: model.ScopeGlobal, Message: "read Defender events: " + eventErr.Error()})
+	if ctx.Err() != nil {
+		rep.Errors = append(rep.Errors, model.Error{Scope: model.ScopeGlobal, Message: "interrupted"})
+	}
+	if runtime.GOOS == "windows" && o.Events && len(starts) > 0 {
+		ev, ee := readDefenderEvents(ctx, starts[0], ends[len(ends)-1])
+		if ee != nil {
+			rep.Errors = append(rep.Errors, model.Error{Scope: model.ScopeGlobal, Message: "read Defender events: " + ee.Error()})
 		} else {
-			events, counts := assignEventRuns(events, windowsRunStart, windowsRunEnd)
-			for i := range counts {
-				rep.Runs[i].Events = counts[i]
+			ev, c := assignEventRuns(ev, starts, ends)
+			for i := range c {
+				rep.Runs[i].Events = c[i]
 			}
-			rep.Events = append(rep.Events, events...)
+			rep.Events = append(rep.Events, ev...)
 		}
 	}
 	rep.CompletedAt = time.Now().UTC()
 	rep.DurationMs = time.Since(start).Milliseconds()
 	return rep, nil
+}
+func waitCooldown(ctx context.Context, d time.Duration) bool {
+	if d <= 0 {
+		return ctx.Err() == nil
+	}
+	select {
+	case <-ctx.Done():
+		return false
+	case <-time.After(d):
+		return ctx.Err() == nil
+	}
+}
+func hasMethod(ms []string, want string) bool {
+	for _, m := range ms {
+		if m == want {
+			return true
+		}
+	}
+	return false
+}
+func hasDuplicateInts(v []int) bool {
+	seen := map[int]bool{}
+	for _, n := range v {
+		if seen[n] {
+			return true
+		}
+		seen[n] = true
+	}
+	return false
 }
