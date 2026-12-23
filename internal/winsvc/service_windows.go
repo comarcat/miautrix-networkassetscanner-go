@@ -6,6 +6,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -59,8 +60,9 @@ func Run(_ context.Context, args []string, out, errw io.Writer, invoke func(cont
 	}
 	switch args[0] {
 	case "run":
-		if len(args) < 3 || args[1] != "--name" {
-			fmt.Fprintln(errw, "service run requires --name")
+		runName, parseErr := parseRunName(args)
+		if parseErr != nil {
+			fmt.Fprintln(errw, parseErr)
 			return 2
 		}
 		ok, _ := svc.IsWindowsService()
@@ -68,7 +70,7 @@ func Run(_ context.Context, args []string, out, errw io.Writer, invoke func(cont
 			fmt.Fprintln(errw, "service run can only be started by SCM")
 			return 2
 		}
-		if e := svc.Run(args[2], serviceHandler{args[2], invoke}); e != nil {
+		if e := svc.Run(runName, serviceHandler{runName, invoke}); e != nil {
 			fmt.Fprintln(errw, e)
 			return 1
 		}
@@ -109,7 +111,7 @@ func Run(_ context.Context, args []string, out, errw io.Writer, invoke func(cont
 	}
 }
 
-func install(name, dir, args string) (err error) {
+func install(name, dir, args string) error {
 	if e := ValidateArgs(args); e != nil {
 		return e
 	}
@@ -121,77 +123,71 @@ func install(name, dir, args string) (err error) {
 		return e
 	}
 	exe := filepath.Join(programFiles, "mnas-go", "mnas-go.exe")
-	_, statErr := os.Stat(exe)
-	exeCreated := os.IsNotExist(statErr)
-	if e := os.MkdirAll(filepath.Dir(exe), 0755); e != nil {
-		return e
-	}
-	src, e := os.Executable()
-	if e != nil {
-		return e
-	}
-	if e = copyFile(src, exe); e != nil {
-		return e
-	}
-	if e = os.MkdirAll(dir, 0755); e != nil {
-		return e
-	}
-	m, e := mgr.Connect()
-	if e != nil {
-		return e
-	}
-	defer m.Disconnect()
-	s, e := m.CreateService(name, `"`+exe+`" service run --name `+name, mgr.Config{StartType: mgr.StartManual, ServiceStartName: `NT SERVICE\` + name, DisplayName: "mnas-go evaluation (" + name + ")"})
-	if e != nil {
-		return e
-	}
-	defer s.Close()
-	ok := false
-	rolledBack := false
-	rollback := func() {
-		if rolledBack {
-			return
-		}
-		rolledBack = true
-		_ = s.Delete()
-		if exeCreated {
-			_ = os.Remove(exe)
-		}
-	}
-	defer func() {
-		if !ok {
-			rollback()
-		}
-	}()
-	steps := []func() error{
-		func() error {
-			c, ce := s.Config()
-			if ce != nil {
-				return ce
+	var m *mgr.Mgr
+	var service *mgr.Service
+	return installTransaction(installTransactionOps{
+		Prepare: func() (bool, error) {
+			_, statErr := os.Stat(exe)
+			created := os.IsNotExist(statErr)
+			if e := os.MkdirAll(filepath.Dir(exe), 0755); e != nil {
+				return false, e
 			}
-			c.SidType = RestrictedSIDType
-			return s.UpdateConfig(c)
-		},
-		func() error {
-			k, _, ke := registry.CreateKey(registry.LOCAL_MACHINE, `SYSTEM\CurrentControlSet\Services\`+name+`\Parameters`, registry.SET_VALUE)
-			if ke != nil {
-				return ke
+			src, e := os.Executable()
+			if e != nil {
+				return created, e
 			}
-			defer k.Close()
-			if ke = k.SetStringValue("Args", args); ke != nil {
-				return ke
+			if e = copyFile(src, exe); e != nil {
+				return created, e
 			}
-			return k.SetStringValue("OutDir", dir)
+			if e = os.MkdirAll(dir, 0755); e != nil {
+				return created, e
+			}
+			return created, nil
 		},
-		func() error { // Restricted service tokens need Modify granted directly to the service SID for output writes.
-			return grantModify(dir, `NT SERVICE\`+name)
+		Connect: func() error { var e error; m, e = mgr.Connect(); return e },
+		Create: func() (func(), error) {
+			spec := createServiceArgs(name, exe)
+			cfg := mgr.Config{StartType: mgr.StartManual, ServiceStartName: `NT SERVICE\` + name, DisplayName: "mnas-go evaluation (" + name + ")", SidType: windows.SERVICE_SID_TYPE_RESTRICTED}
+			service, e = m.CreateService(name, spec.BinaryPath, cfg, spec.Args...)
+			if e != nil {
+				if errors.Is(e, windows.ERROR_SERVICE_EXISTS) {
+					return nil, fmt.Errorf("service %s already exists; run service uninstall --name %s first: %w", name, name, e)
+				}
+				return nil, e
+			}
+			return func() { _ = service.Delete(); _ = service.Close() }, nil
 		},
-	}
-	if err = runInstallSteps(steps, rollback); err != nil {
-		return err
-	}
-	ok = true
-	return nil
+		Configure: func() (func(), error) {
+			key, _, e := registry.CreateKey(registry.LOCAL_MACHINE, `SYSTEM\CurrentControlSet\Services\`+name+`\Parameters`, registry.SET_VALUE)
+			if e != nil {
+				return nil, e
+			}
+			if e = key.SetStringValue("Args", args); e == nil {
+				e = key.SetStringValue("OutDir", dir)
+			}
+			_ = key.Close()
+			if e != nil {
+				return nil, e
+			}
+			removeACE, e := grantModifyWithRollback(dir, `NT SERVICE\`+name)
+			if e != nil {
+				return nil, e
+			}
+			return func() {
+				removeACE()
+				_ = registry.DeleteKey(registry.LOCAL_MACHINE, `SYSTEM\CurrentControlSet\Services\`+name+`\Parameters`)
+			}, nil
+		},
+		RemoveExecutable: func() error { return os.Remove(exe) }, Finalize: func() {
+			if service != nil {
+				_ = service.Close()
+			}
+		}, Disconnect: func() {
+			if m != nil {
+				_ = m.Disconnect()
+			}
+		},
+	})
 }
 func copyFile(src, dst string) error {
 	if !copyNeeded(src, dst) {
@@ -268,9 +264,11 @@ func (h serviceHandler) Execute(_ []string, requests <-chan svc.ChangeRequest, s
 		}
 	}()
 	code := runServiceCommand(context.Background(), controls, func(s serviceStatus) {
-		st := svc.Status{State: svc.StopPending, WaitHint: s.waitHint}
+		st := svc.Status{State: svc.Stopped, WaitHint: s.waitHint}
 		if s.state == serviceRunning {
 			st.State = svc.Running
+		} else if s.state == serviceStopPending {
+			st.State = svc.StopPending
 		}
 		if s.acceptStop {
 			st.Accepts |= svc.AcceptStop
@@ -385,7 +383,28 @@ func start(name string, wait time.Duration, out, errw io.Writer) int {
 		fmt.Fprintln(errw, e)
 		return 1
 	}
+	startedAt := time.Now().UTC()
+	if initial.State == svc.StopPending {
+		deadline := time.Now().Add(30 * time.Second)
+		for initial.State != svc.Stopped && time.Now().Before(deadline) {
+			time.Sleep(500 * time.Millisecond)
+			initial, e = s.Query()
+			if e != nil {
+				fmt.Fprintln(errw, e)
+				return 1
+			}
+		}
+		if initial.State != svc.Stopped {
+			fmt.Fprintln(errw, "service remained StopPending for 30 seconds")
+			return 1
+		}
+	}
 	if initial.State == svc.Stopped {
+		startedAt = time.Now().UTC()
+		if e = clearLastResult(name); e != nil {
+			fmt.Fprintln(errw, e)
+			return 1
+		}
 		if e = s.Start(); e != nil {
 			fmt.Fprintln(errw, e)
 			return 1
@@ -400,8 +419,13 @@ func start(name string, wait time.Duration, out, errw io.Writer) int {
 		}
 		if st.State == svc.Stopped {
 			last, le := readLastResult(name)
-			if le != nil {
-				fmt.Fprintln(errw, le)
+			completed, te := time.Parse(time.RFC3339Nano, last.CompletedAt)
+			if le != nil || te != nil || completed.Before(startedAt) {
+				programData := os.Getenv("ProgramData")
+				if programData == "" {
+					programData = `C:\ProgramData`
+				}
+				fmt.Fprintf(errw, "no result recorded; fallback log: %s\n", filepath.Join(programData, "mnas-go", name+"-service-error.log"))
 				return 1
 			}
 			fmt.Fprintf(out, "result=%s log=%s service-specific exit code %d\n", last.Path, last.LogPath, st.ServiceSpecificExitCode)
@@ -414,6 +438,19 @@ func start(name string, wait time.Duration, out, errw io.Writer) int {
 	}
 	fmt.Fprintln(errw, "service wait timed out")
 	return 1
+}
+
+func clearLastResult(name string) error {
+	k, e := registry.OpenKey(registry.LOCAL_MACHINE, `SYSTEM\CurrentControlSet\Services\`+name+`\Parameters`, registry.SET_VALUE)
+	if e != nil {
+		return e
+	}
+	defer k.Close()
+	e = k.DeleteValue("LastResult")
+	if e == registry.ErrNotExist {
+		return nil
+	}
+	return e
 }
 func status(name, format string, out, errw io.Writer) int {
 	m, e := mgr.Connect()
@@ -445,11 +482,7 @@ func status(name, format string, out, errw io.Writer) int {
 		k.Close()
 	}
 	doc := StatusDocument{State: stateName(uint32(st.State)), Account: c.ServiceStartName, SIDType: sidTypeName(c.SidType), BinaryPath: c.BinaryPathName, Args: argsParam, OutDir: outDir}
-	textFormat := format
-	if textFormat == "text" {
-		textFormat = "text"
-	}
-	rendered, re := RenderStatus(doc, textFormat)
+	rendered, re := RenderStatus(doc, format)
 	if re != nil {
 		fmt.Fprintln(errw, re)
 		return 2
@@ -472,10 +505,12 @@ func uninstall(name string) error {
 	if e != nil {
 		return e
 	}
-	if st.State != svc.Stopped {
+	if st.State == svc.Running || st.State == svc.StartPending || st.State == svc.Paused {
 		if _, e = s.Control(svc.Stop); e != nil {
 			return e
 		}
+	}
+	if st.State != svc.Stopped {
 		deadline := time.Now().Add(30 * time.Second)
 		for time.Now().Before(deadline) {
 			st, e = s.Query()
@@ -494,7 +529,10 @@ func uninstall(name string) error {
 	if e = s.Delete(); e != nil {
 		return e
 	}
-	services, _ := m.ListServices()
+	services, listErr := m.ListServices()
+	if listErr != nil {
+		return fmt.Errorf("service was deleted, but could not verify whether another service uses the executable: %w", listErr)
+	}
 	used := false
 	for _, other := range services {
 		if other == name {
@@ -506,8 +544,11 @@ func uninstall(name string) error {
 		}
 		cfg, ce := candidate.Config()
 		_ = candidate.Close()
+		if ce != nil {
+			return fmt.Errorf("service %s was deleted, but could not inspect service %s before executable cleanup: %w", name, other, ce)
+		}
 		programFiles, _ := programFilesPath()
-		if ce == nil && sameFilePath(serviceExePath(cfg.BinaryPathName), filepath.Join(programFiles, "mnas-go", "mnas-go.exe")) {
+		if sameFilePath(serviceExePath(cfg.BinaryPathName), filepath.Join(programFiles, "mnas-go", "mnas-go.exe")) {
 			used = true
 			break
 		}
@@ -553,25 +594,38 @@ func elevated() bool {
 	return t.IsElevated()
 }
 func grantModify(path, account string) error {
+	_, e := grantModifyWithRollback(path, account)
+	return e
+}
+func grantModifyWithRollback(path, account string) (func(), error) {
 	sid, _, _, e := windows.LookupSID("", account)
 	if e != nil {
-		return e
+		return nil, e
 	}
 	var pin runtime.Pinner
 	pin.Pin(sid)
 	defer pin.Unpin()
 	old, e := windows.GetNamedSecurityInfo(path, windows.SE_FILE_OBJECT, windows.DACL_SECURITY_INFORMATION)
 	if e != nil {
-		return e
+		return nil, e
+	}
+	oldDACL, _, e := old.DACL()
+	if e != nil {
+		return nil, e
 	}
 	entries := []windows.EXPLICIT_ACCESS{{AccessPermissions: windows.FILE_GENERIC_READ | windows.FILE_GENERIC_WRITE | windows.FILE_GENERIC_EXECUTE | windows.DELETE, AccessMode: windows.GRANT_ACCESS, Inheritance: windows.SUB_CONTAINERS_AND_OBJECTS_INHERIT, Trustee: windows.TRUSTEE{TrusteeForm: windows.TRUSTEE_IS_SID, TrusteeType: windows.TRUSTEE_IS_WELL_KNOWN_GROUP, TrusteeValue: windows.TrusteeValueFromSID(sid)}}}
 	sd, e := windows.BuildSecurityDescriptor(nil, nil, entries, nil, old)
 	if e != nil {
-		return e
+		return nil, e
 	}
 	dacl, _, e := sd.DACL()
 	if e != nil {
-		return e
+		return nil, e
 	}
-	return windows.SetNamedSecurityInfo(path, windows.SE_FILE_OBJECT, windows.DACL_SECURITY_INFORMATION, nil, nil, dacl, nil)
+	if e = windows.SetNamedSecurityInfo(path, windows.SE_FILE_OBJECT, windows.DACL_SECURITY_INFORMATION, nil, nil, dacl, nil); e != nil {
+		return nil, e
+	}
+	return func() {
+		_ = windows.SetNamedSecurityInfo(path, windows.SE_FILE_OBJECT, windows.DACL_SECURITY_INFORMATION, nil, nil, oldDACL, nil)
+	}, nil
 }

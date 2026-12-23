@@ -98,14 +98,71 @@ func sameFilePath(a, b string) bool {
 	return e1 == nil && e2 == nil && strings.EqualFold(filepath.Clean(aa), filepath.Clean(bb))
 }
 func copyNeeded(src, dst string) bool { return !sameFilePath(src, dst) }
-func runInstallSteps(steps []func() error, rollback func()) error {
-	for _, step := range steps {
-		if e := step(); e != nil {
-			rollback()
-			return e
+
+type installTransactionOps struct {
+	Prepare          func() (bool, error)
+	Connect          func() error
+	Create           func() (func(), error)
+	Configure        func() (func(), error)
+	RemoveExecutable func() error
+	Disconnect       func()
+	Finalize         func()
+}
+
+func installTransaction(ops installTransactionOps) (err error) {
+	created := false
+	var removeService, removeACE func()
+	defer func() {
+		if err != nil {
+			if removeACE != nil {
+				removeACE()
+			}
+			if removeService != nil {
+				removeService()
+			}
+			if created && ops.RemoveExecutable != nil {
+				_ = ops.RemoveExecutable()
+			}
 		}
+		if ops.Disconnect != nil {
+			ops.Disconnect()
+		}
+	}()
+	created, err = ops.Prepare()
+	if err != nil {
+		return err
+	}
+	if err = ops.Connect(); err != nil {
+		return err
+	}
+	removeService, err = ops.Create()
+	if err != nil {
+		return err
+	}
+	removeACE, err = ops.Configure()
+	if err != nil {
+		return err
+	}
+	if ops.Finalize != nil {
+		ops.Finalize()
 	}
 	return nil
+}
+
+type ServiceCreateArgs struct {
+	BinaryPath string
+	Args       []string
+}
+
+func createServiceArgs(name, exe string) ServiceCreateArgs {
+	return ServiceCreateArgs{BinaryPath: exe, Args: []string{"service", "run", "--name", name}}
+}
+
+func parseRunName(args []string) (string, error) {
+	if len(args) != 3 || args[1] != "--name" || !validServiceName(args[2]) {
+		return "", errors.New("service run accepts only --name <valid-service-name>")
+	}
+	return args[2], nil
 }
 
 func ValidateArgs(args string) error {
@@ -186,6 +243,7 @@ type serviceState uint8
 const (
 	serviceRunning serviceState = iota + 1
 	serviceStopPending
+	serviceStopped
 )
 
 type serviceStatus struct {
@@ -205,13 +263,13 @@ func runServiceCommand(parent context.Context, requests <-chan serviceControl, r
 	for {
 		select {
 		case code := <-done:
-			report(serviceStatus{state: serviceStopPending, waitHint: 5000})
+			report(serviceStatus{state: serviceStopped})
 			return code
 		case req, ok := <-requests:
 			if !ok {
 				cancel()
 				code := <-done
-				report(serviceStatus{state: serviceStopPending, waitHint: 5000})
+				report(serviceStatus{state: serviceStopped})
 				return code
 			}
 			switch req {
@@ -220,7 +278,9 @@ func runServiceCommand(parent context.Context, requests <-chan serviceControl, r
 			case controlStop, controlShutdown:
 				cancel()
 				report(serviceStatus{state: serviceStopPending, waitHint: 5000})
-				return <-done
+				code := <-done
+				report(serviceStatus{state: serviceStopped})
+				return code
 			}
 		}
 	}

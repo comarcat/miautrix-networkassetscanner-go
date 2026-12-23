@@ -3,6 +3,7 @@ package winsvc
 import (
 	"context"
 	"errors"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -29,6 +30,23 @@ func TestNameAndSID(t *testing.T) {
 	}
 }
 
+func TestCreateServiceArguments(t *testing.T) {
+	got := createServiceArgs("scan-eval", `C:\Program Files\mnas-go\mnas-go.exe`)
+	if got.BinaryPath != `C:\Program Files\mnas-go\mnas-go.exe` {
+		t.Fatalf("binary path was quoted or changed: %q", got.BinaryPath)
+	}
+	want := []string{"service", "run", "--name", "scan-eval"}
+	if !reflect.DeepEqual(got.Args, want) {
+		t.Fatalf("args=%q want=%q", got.Args, want)
+	}
+}
+
+func TestRunNameRejectsUnknownFlags(t *testing.T) {
+	if _, e := parseRunName([]string{"run", "--name", "eval", "--unknown"}); e == nil {
+		t.Fatal("accepted unknown service run flag")
+	}
+}
+
 func TestNameValidation(t *testing.T) {
 	for _, s := range []string{"a", "a-._9", "MnasGo", strings.Repeat("x", 80)} {
 		if !validServiceName(s) {
@@ -45,27 +63,6 @@ func TestNameValidation(t *testing.T) {
 func TestCopySkipSamePath(t *testing.T) {
 	if copyNeeded(`C:\Program Files\mnas-go.exe`, `c:\program files\mnas-go.exe`) {
 		t.Fatal("same source and destination should skip copy")
-	}
-}
-
-func TestInstallRollbackOnInjectedFailures(t *testing.T) {
-	for failAt := 0; failAt < 3; failAt++ {
-		calls, rollbacks := 0, 0
-		steps := make([]func() error, 3)
-		for i := range steps {
-			index := i
-			steps[i] = func() error {
-				calls++
-				if index == failAt {
-					return errors.New("injected failure")
-				}
-				return nil
-			}
-		}
-		err := runInstallSteps(steps, func() { rollbacks++ })
-		if err == nil || rollbacks != 1 || calls != failAt+1 {
-			t.Fatalf("failAt=%d err=%v calls=%d rollbacks=%d", failAt, err, calls, rollbacks)
-		}
 	}
 }
 
@@ -114,6 +111,9 @@ func TestRunServiceCommandStopCancelsAndPropagatesExit(t *testing.T) {
 	if got := <-statuses; got.state != serviceStopPending || got.waitHint == 0 {
 		t.Fatalf("stop status: %+v", got)
 	}
+	if got := <-statuses; got.state != serviceStopped {
+		t.Fatalf("final status: %+v", got)
+	}
 	select {
 	case code := <-done:
 		if code != 17 {
@@ -143,5 +143,91 @@ func TestRunServiceCommandInterrogateRepeatsCurrentStatus(t *testing.T) {
 	close(release)
 	if code := <-done; code != 0 {
 		t.Fatalf("exit code %d", code)
+	}
+}
+
+func TestRunServiceCommandNaturalCompletion(t *testing.T) {
+	requests := make(chan serviceControl)
+	statuses := make(chan serviceStatus, 2)
+	done := make(chan uint32, 1)
+	go func() {
+		done <- runServiceCommand(context.Background(), requests, func(s serviceStatus) { statuses <- s }, func(context.Context) uint32 { return 23 })
+	}()
+	if (<-statuses).state != serviceRunning {
+		t.Fatal("first state was not Running")
+	}
+	if (<-statuses).state != serviceStopped {
+		t.Fatal("final state was not Stopped")
+	}
+	if code := <-done; code != 23 {
+		t.Fatalf("exit code %d", code)
+	}
+}
+
+func TestRunServiceCommandShutdownCancels(t *testing.T) {
+	requests := make(chan serviceControl, 1)
+	statuses := make(chan serviceStatus, 2)
+	done := make(chan uint32, 1)
+	go func() {
+		done <- runServiceCommand(context.Background(), requests, func(s serviceStatus) { statuses <- s }, func(ctx context.Context) uint32 { <-ctx.Done(); return 31 })
+	}()
+	if (<-statuses).state != serviceRunning {
+		t.Fatal("first state was not Running")
+	}
+	requests <- controlShutdown
+	if (<-statuses).state != serviceStopPending {
+		t.Fatal("state was not StopPending")
+	}
+	if (<-statuses).state != serviceStopped {
+		t.Fatal("final state was not Stopped")
+	}
+	if code := <-done; code != 31 {
+		t.Fatalf("exit code %d", code)
+	}
+}
+
+func TestInstallTransactionRollbackInjectedFailures(t *testing.T) {
+	for failAt := 0; failAt < 4; failAt++ {
+		calls := 0
+		rollbacks := []string{}
+		step := func(label string) func() error {
+			return func() error {
+				index := calls
+				calls++
+				if index == failAt {
+					return errors.New("injected failure")
+				}
+				return nil
+			}
+		}
+		err := installTransaction(installTransactionOps{Prepare: func() (bool, error) { e := step("prepare")(); return true, e }, Connect: step("connect"), Create: func() (func(), error) {
+			if e := step("create")(); e != nil {
+				return nil, e
+			}
+			return func() { rollbacks = append(rollbacks, "service") }, nil
+		}, Configure: func() (func(), error) {
+			if e := step("configure")(); e != nil {
+				return func() { rollbacks = append(rollbacks, "ace") }, e
+			}
+			return func() { rollbacks = append(rollbacks, "ace") }, nil
+		}, RemoveExecutable: func() error { rollbacks = append(rollbacks, "exe"); return nil }, Disconnect: func() { rollbacks = append(rollbacks, "disconnect") }})
+		if err == nil {
+			t.Fatalf("failAt=%d succeeded", failAt)
+		}
+		if len(rollbacks) == 0 || rollbacks[len(rollbacks)-1] != "disconnect" {
+			t.Fatalf("failAt=%d rollback order %v", failAt, rollbacks)
+		}
+		foundExe := false
+		for _, r := range rollbacks {
+			if r == "exe" {
+				foundExe = true
+			}
+		}
+		if !foundExe {
+			t.Fatalf("failAt=%d did not remove copied executable: %v", failAt, rollbacks)
+		}
+		if failAt == 3 && (len(rollbacks) < 4 || rollbacks[0] != "ace" || rollbacks[1] != "service" || rollbacks[2] != "exe") {
+			t.Fatalf("failAt=%d service/ACE rollback: %v", failAt, rollbacks)
+		}
 	}
 }
