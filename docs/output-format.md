@@ -23,6 +23,8 @@ Every command prints one document, in JSON (default) or XML (`--format xml`). Bo
 | `host.arch` | `arch` | `amd64`, `arm64` |
 | `host.user` | `user` | Account name; `redacted` with `--redact` |
 | `host.elevated` | `elevated` | Process token is elevated |
+| `host.admin` | `admin` | The token has an enabled `BUILTIN\Administrators` group; on Linux, the effective user is root |
+| `host.integrity` | `integrity` | Windows token integrity level: `low`, `medium`, `high` or `system`; omitted on Linux |
 | `host.restrictedSid` | `restrictedSid` | Process token has a restricted SID (Windows service runs) |
 | `host.service` | `service` | Running as a Windows service |
 
@@ -43,7 +45,7 @@ JSON:
 {
   "tool": "mnas-go", "version": "0.1.0", "command": "scan",
   "startedAt": "2026-12-23T02:54:18.123Z", "completedAt": "2026-12-23T02:55:02.456Z", "durationMs": 44333,
-  "host": { "os": "windows", "osVersion": "10.0.26100", "arch": "amd64", "user": "tech", "elevated": false, "restrictedSid": false, "service": false },
+  "host": { "os": "windows", "osVersion": "10.0.26100", "arch": "amd64", "user": "tech", "elevated": false, "admin": false, "integrity": "medium", "restrictedSid": false, "service": false },
   "options": { "methods": ["arp","icmp","tcp","dns"], "ports": [22,80,443], "rate": 100, "concurrency": 64, "timeoutMs": 1000, "retries": 1, "refusalThreshold": 0.8, "redacted": false },
   "excluded": ["10.0.10.1"],
   "ranges": [
@@ -66,7 +68,7 @@ XML:
 
 ```xml
 <scan tool="mnas-go" version="0.1.0" startedAt="2026-12-23T02:54:18.123Z" completedAt="2026-12-23T02:55:02.456Z" durationMs="44333"
-      os="windows" osVersion="10.0.26100" arch="amd64" user="tech" elevated="false" restrictedSid="false" service="false"
+      os="windows" osVersion="10.0.26100" arch="amd64" user="tech" elevated="false" admin="false" integrity="medium" restrictedSid="false" service="false"
       methods="arp,icmp,tcp,dns" ports="22,80,443" rate="100" concurrency="64" timeoutMs="1000" retries="1" refusalThreshold="0.8" redacted="false"
       excluded="10.0.10.1">
   <range target="10.0.10.0/24" interface="Ethernet 2" interfaceIndex="12" reach="onlink" addresses="254" alive="37" refusalRatio="0" suspectRefusals="false" durationMs="21000">
@@ -154,6 +156,7 @@ JSON: `"kind": "rate", "targets", "addresses", "options": { "methods": ["icmp","
 | Interface address / gateway (`interfaces`) | `if<index>.a<n>/<prefix length>` / `if<index>.gw<n>` |
 | Interface name | `if<index>` (left empty when the original is empty) |
 | User | `redacted` |
+| Admin / integrity | Kept; these fields are not sensitive |
 | Event `message` | omitted |
 | Error `message` | kept, with every known IP and host name replaced by its placeholder |
 

@@ -29,6 +29,8 @@ type hostJSON struct {
 	Arch          string `json:"arch,omitempty"`
 	User          string `json:"user,omitempty"`
 	Elevated      bool   `json:"elevated"`
+	Admin         bool   `json:"admin"`
+	Integrity     string `json:"integrity,omitempty"`
 	RestrictedSid bool   `json:"restrictedSid"`
 	Service       bool   `json:"service"`
 }
@@ -190,7 +192,7 @@ type rateJSON struct {
 }
 
 func base(d model.Document, h model.Host) docJSON {
-	return docJSON{d.Tool, d.Version, d.Command, stampPtr(d.StartedAt), stampPtr(d.CompletedAt), d.DurationMs, hostJSON{h.OS, h.OSVersion, h.Arch, h.User, h.Elevated, h.RestrictedSid, h.Service}}
+	return docJSON{d.Tool, d.Version, d.Command, stampPtr(d.StartedAt), stampPtr(d.CompletedAt), d.DurationMs, hostJSON{h.OS, h.OSVersion, h.Arch, h.User, h.Elevated, h.Admin, h.Integrity, h.RestrictedSid, h.Service}}
 }
 func stampPtr(t time.Time) *string {
 	if t.IsZero() {
@@ -651,7 +653,11 @@ func writeXML(w io.Writer, doc any) error {
 		return ""
 	}
 	hdr := func(d model.Document, h model.Host) []string {
-		return []string{"tool", d.Tool, "version", d.Version, "command", d.Command, "startedAt", stamp(d.StartedAt), "completedAt", stamp(d.CompletedAt), "durationMs", strconv.FormatInt(d.DurationMs, 10), "os", h.OS, "osVersion", h.OSVersion, "arch", h.Arch, "user", h.User, "elevated", strconv.FormatBool(h.Elevated), "restrictedSid", strconv.FormatBool(h.RestrictedSid), "service", strconv.FormatBool(h.Service)}
+		attrs := []string{"tool", d.Tool, "version", d.Version, "command", d.Command, "startedAt", stamp(d.StartedAt), "completedAt", stamp(d.CompletedAt), "durationMs", strconv.FormatInt(d.DurationMs, 10), "os", h.OS, "osVersion", h.OSVersion, "arch", h.Arch, "user", h.User, "elevated", strconv.FormatBool(h.Elevated), "admin", strconv.FormatBool(h.Admin)}
+		if h.Integrity != "" {
+			attrs = append(attrs, "integrity", h.Integrity)
+		}
+		return append(attrs, "restrictedSid", strconv.FormatBool(h.RestrictedSid), "service", strconv.FormatBool(h.Service))
 	}
 	noChildrenClose := func(depth int, name string, pairs []string) {
 		b.WriteString(strings.Repeat("  ", depth))

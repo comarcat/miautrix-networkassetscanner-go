@@ -3,6 +3,7 @@ package probe
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net"
 	"net/netip"
 	"strconv"
@@ -12,6 +13,13 @@ import (
 
 var ErrNotSupported = errors.New("probe not supported on this OS")
 var ErrNoReply = errors.New("probe received no reply")
+
+func mapSendARPError(code uint32) error {
+	if code == 31 || code == 67 {
+		return ErrNoReply
+	}
+	return fmt.Errorf("SendARP failed with Windows error %d", code)
+}
 
 type Limiter interface{ Wait(context.Context) error }
 type Probes struct {

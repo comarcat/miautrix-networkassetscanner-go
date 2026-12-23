@@ -18,7 +18,7 @@ func Current() (model.Host, []model.Error) {
 	if u, err := user.Current(); err == nil {
 		name = u.Username
 	}
-	return model.Host{OS: runtime.GOOS, OSVersion: linuxVersion(), Arch: runtime.GOARCH, User: name, Elevated: os.Geteuid() == 0}, nil
+	return model.Host{OS: runtime.GOOS, OSVersion: linuxVersion(), Arch: runtime.GOARCH, User: name, Elevated: os.Geteuid() == 0, Admin: os.Geteuid() == 0}, nil
 }
 
 func linuxVersion() string {

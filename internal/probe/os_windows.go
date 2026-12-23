@@ -27,6 +27,10 @@ type icmpEchoReply struct {
 	Data                 uintptr
 	Options              ipOptionInformation
 }
+type arpCallResult struct {
+	mac string
+	err error
+}
 
 func isRefused(err error) bool {
 	if err == nil {
@@ -52,47 +56,31 @@ func ARP(ctx context.Context, ip netip.Addr, timeout time.Duration, l Limiter) (
 			return "", err
 		}
 		// Hold the slot until SendARP actually returns, even if its caller times out.
-		result := make(chan string, 1)
+		result := make(chan arpCallResult, 1)
 		go func() {
 			defer release()
-			addr := ip.As4()
-			var mac [6]byte
-			size := uint32(6)
-			proc := iphlpapi.NewProc("SendARP")
-			r1, _, _ := proc.Call(uintptr(binary.LittleEndian.Uint32(addr[:])), 0, uintptr(unsafe.Pointer(&mac[0])), uintptr(unsafe.Pointer(&size)))
-			if r1 == 0 && size == 6 {
-				result <- fmt.Sprintf("%02x:%02x:%02x:%02x:%02x:%02x", mac[0], mac[1], mac[2], mac[3], mac[4], mac[5])
-			} else {
-				result <- ""
-			}
+			mac, err := sendARP(ip)
+			result <- arpCallResult{mac, err}
 		}()
 		select {
 		case <-ctx.Done():
 			return "", ctx.Err()
 		case s := <-result:
-			return s, nil
+			return s.mac, s.err
 		case <-time.After(timeout):
 			return "", nil
 		}
 	}
-	result := make(chan string, 1)
+	result := make(chan arpCallResult, 1)
 	go func() {
-		addr := ip.As4()
-		var mac [6]byte
-		size := uint32(6)
-		proc := iphlpapi.NewProc("SendARP")
-		r1, _, _ := proc.Call(uintptr(binary.LittleEndian.Uint32(addr[:])), 0, uintptr(unsafe.Pointer(&mac[0])), uintptr(unsafe.Pointer(&size)))
-		if r1 == 0 && size == 6 {
-			result <- fmt.Sprintf("%02x:%02x:%02x:%02x:%02x:%02x", mac[0], mac[1], mac[2], mac[3], mac[4], mac[5])
-		} else {
-			result <- ""
-		}
+		mac, err := sendARP(ip)
+		result <- arpCallResult{mac, err}
 	}()
 	select {
 	case <-ctx.Done():
 		return "", ctx.Err()
 	case s := <-result:
-		return s, nil
+		return s.mac, s.err
 	case <-time.After(timeout):
 		return "", nil
 	}
@@ -100,6 +88,9 @@ func ARP(ctx context.Context, ip netip.Addr, timeout time.Duration, l Limiter) (
 
 // SendARPSync holds the caller's worker slot until the native SendARP call returns.
 func SendARPSync(ip netip.Addr) (string, error) {
+	return sendARP(ip)
+}
+func sendARP(ip netip.Addr) (string, error) {
 	if !ip.Is4() {
 		return "", nil
 	}
@@ -108,7 +99,7 @@ func SendARPSync(ip netip.Addr) (string, error) {
 	size := uint32(len(mac))
 	r1, _, _ := iphlpapi.NewProc("SendARP").Call(uintptr(binary.LittleEndian.Uint32(addr[:])), 0, uintptr(unsafe.Pointer(&mac[0])), uintptr(unsafe.Pointer(&size)))
 	if r1 != 0 {
-		return "", ErrNoReply
+		return "", mapSendARPError(uint32(r1))
 	}
 	if size != uint32(len(mac)) {
 		return "", nil

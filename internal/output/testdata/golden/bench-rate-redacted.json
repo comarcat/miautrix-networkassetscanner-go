@@ -11,6 +11,7 @@
     "arch": "amd64",
     "user": "redacted",
     "elevated": false,
+    "admin": false,
     "restrictedSid": false,
     "service": false
   },

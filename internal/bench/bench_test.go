@@ -101,6 +101,16 @@ func TestArpSlowMACIsFoundAndTimedOut(t *testing.T) {
 		t.Fatalf("run=%+v", r)
 	}
 }
+func TestArpSlowErrorIsStillRecorded(t *testing.T) {
+	ip := netip.MustParseAddr("10.0.0.2")
+	_, errs := ArpWith(context.Background(), []netip.Addr{ip}, nil, 1, 1, time.Millisecond, func(context.Context, netip.Addr) (string, error) {
+		time.Sleep(3 * time.Millisecond)
+		return "", errors.New("slow native error")
+	})
+	if len(errs) != 1 || errs[0].Message != "slow native error" {
+		t.Fatalf("errors=%+v", errs)
+	}
+}
 func TestRateUsesSendTimeNotCompletionTime(t *testing.T) {
 	addrs := make([]netip.Addr, 20)
 	for i := range addrs {
@@ -119,6 +129,16 @@ func TestRateUsesSendTimeNotCompletionTime(t *testing.T) {
 	}
 	if r.ActualRate < 42.5 || r.ActualRate > 57.5 {
 		t.Fatalf("actualRate=%0.1f, want within 15%% of 50", r.ActualRate)
+	}
+}
+func TestRateDoesNotCountProbeWithoutSendTime(t *testing.T) {
+	ip := netip.MustParseAddr("10.0.0.1")
+	fake := func(context.Context, netip.Addr, time.Duration, probe.Limiter) (time.Duration, bool, error) {
+		return 0, true, nil
+	}
+	run, _ := RateWith(context.Background(), "icmp", 10, []netip.Addr{ip}, nil, time.Second, RateProbeFuncs{ICMP: fake})
+	if run.Sent != 0 {
+		t.Fatalf("counted probe without a send timestamp: %+v", run)
 	}
 }
 func TestArpSendsHostErrorsAndSkipsCancelledCall(t *testing.T) {

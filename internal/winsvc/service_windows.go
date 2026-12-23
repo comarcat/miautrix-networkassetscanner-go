@@ -312,6 +312,9 @@ func (h serviceHandler) executeCommand(ctx context.Context) (code uint32) {
 				_, _ = fmt.Fprintln(log, "save last result marker:", e)
 			}
 		}
+		if log != nil {
+			_ = log.Close()
+		}
 	}()
 	k, e := registry.OpenKey(registry.LOCAL_MACHINE, `SYSTEM\CurrentControlSet\Services\`+h.name+`\Parameters`, registry.QUERY_VALUE)
 	if e != nil {
@@ -345,7 +348,6 @@ func (h serviceHandler) executeCommand(ctx context.Context) (code uint32) {
 		h.fallbackLog(e)
 		return 1
 	}
-	defer log.Close()
 	fields = forceOutputPath(fields, result)
 	code = uint32(h.invoke(ctx, fields, io.Discard, log))
 	return uint32(code)
@@ -431,7 +433,9 @@ func start(name string, wait time.Duration, out, errw io.Writer) int {
 			return 1
 		}
 	}
+	fmt.Fprintf(errw, "started %s at %s; waiting up to %s for it to finish...\n", name, startedAt.Format(time.RFC3339), wait)
 	end := time.Now().Add(wait)
+	nextNotice := time.Now().Add(15 * time.Second)
 	for time.Now().Before(end) {
 		st, e := s.Query()
 		if e != nil {
@@ -459,6 +463,10 @@ func start(name string, wait time.Duration, out, errw io.Writer) int {
 				return 0
 			}
 			return 1
+		}
+		if !time.Now().Before(nextNotice) {
+			fmt.Fprintf(errw, "still running (%ds)\n", int(time.Since(startedAt).Seconds()))
+			nextNotice = nextNotice.Add(15 * time.Second)
 		}
 		time.Sleep(500 * time.Millisecond)
 	}
@@ -563,44 +571,33 @@ func uninstall(name string) error {
 	if listErr != nil {
 		return fmt.Errorf("service was deleted, but could not verify whether another service uses the executable: %w", listErr)
 	}
-	used := false
+	others := make([]string, 0, len(services))
 	for _, other := range services {
-		if other == name {
-			continue
+		if other != name {
+			others = append(others, other)
 		}
+	}
+	programFiles, _ := programFilesPath()
+	exe := filepath.Join(programFiles, "mnas-go", "mnas-go.exe")
+	used := serviceUsesExecutable(others, exe, func(other string) (string, error) {
 		candidate, oe := m.OpenService(other)
 		if oe != nil {
-			continue
+			return "", oe
 		}
+		defer candidate.Close()
 		cfg, ce := candidate.Config()
-		_ = candidate.Close()
 		if ce != nil {
-			return fmt.Errorf("service %s was deleted, but could not inspect service %s before executable cleanup: %w", name, other, ce)
+			return "", ce
 		}
-		programFiles, _ := programFilesPath()
-		if sameFilePath(serviceExePath(cfg.BinaryPathName), filepath.Join(programFiles, "mnas-go", "mnas-go.exe")) {
-			used = true
-			break
-		}
-	}
+		return cfg.BinaryPathName, nil
+	})
 	if !used {
-		programFiles, _ := programFilesPath()
-		_ = os.Remove(filepath.Join(programFiles, "mnas-go", "mnas-go.exe"))
+		if e = os.Remove(exe); e != nil && !os.IsNotExist(e) {
+			return e
+		}
+		_ = os.Remove(filepath.Dir(exe))
 	}
 	return nil
-}
-
-func serviceExePath(binary string) string {
-	binary = strings.TrimSpace(binary)
-	if binary == "" {
-		return ""
-	}
-	if strings.HasPrefix(binary, `"`) {
-		if end := strings.Index(binary[1:], `"`); end >= 0 {
-			return binary[1 : end+1]
-		}
-	}
-	return strings.Fields(binary)[0]
 }
 
 func elevated() bool {

@@ -12,6 +12,15 @@ import (
 	"golang.org/x/time/rate"
 )
 
+func TestMapSendARPError(t *testing.T) {
+	if !errors.Is(mapSendARPError(31), ErrNoReply) || !errors.Is(mapSendARPError(67), ErrNoReply) {
+		t.Fatal("expected no-reply for documented ARP errors")
+	}
+	if err := mapSendARPError(5); err == nil || errors.Is(err, ErrNoReply) {
+		t.Fatalf("unexpected mapping: %v", err)
+	}
+}
+
 type testLimiter struct{ l *rate.Limiter }
 
 func (x testLimiter) Wait(c context.Context) error { return x.l.Wait(c) }

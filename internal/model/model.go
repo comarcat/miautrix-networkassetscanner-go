@@ -16,6 +16,8 @@ type Host struct {
 	Arch          string
 	User          string
 	Elevated      bool
+	Admin         bool
+	Integrity     string
 	RestrictedSid bool
 	Service       bool
 }

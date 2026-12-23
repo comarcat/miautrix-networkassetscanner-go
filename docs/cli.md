@@ -92,4 +92,4 @@ Runs a command as a Windows service under a virtual account with a restricted se
 | `status` | `--name` | Service state, account, SID type |
 | `uninstall` | `--name` | Stops and deletes the service. The output folder is kept |
 
-When running as a service, `mnas-go` executes `--args` once, writes the result to `<out-dir>/<name>-<UTC timestamp>.<json|xml>`, records the process token (user SID, restricted or not, elevated or not) in the result, and stops. It writes a completion marker to `<out-dir>/<name>.last.json` with the start and completion times, exit code, result path and log path; `service start` and `service status` read this marker.
+When running as a service, `mnas-go` executes `--args` once, writes the result to `<out-dir>/<name>-<UTC timestamp>.<json|xml>`, records the process token (user SID, restricted or not, elevated or not) in the result, and stops. It writes a completion marker to `<out-dir>/<name>.last.json` with the start and completion times, exit code, result path and log path; `service start` and `service status` read this marker. The fallback log under `%ProgramData%\mnas-go` may not be writable by the restricted service SID.

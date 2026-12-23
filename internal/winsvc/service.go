@@ -144,6 +144,30 @@ func sameFilePath(a, b string) bool {
 	return e1 == nil && e2 == nil && strings.EqualFold(filepath.Clean(aa), filepath.Clean(bb))
 }
 func copyNeeded(src, dst string) bool { return !sameFilePath(src, dst) }
+func serviceExePath(binary string) string {
+	binary = strings.TrimSpace(binary)
+	if binary == "" {
+		return ""
+	}
+	if strings.HasPrefix(binary, `"`) {
+		if end := strings.Index(binary[1:], `"`); end >= 0 {
+			return binary[1 : end+1]
+		}
+	}
+	return strings.Fields(binary)[0]
+}
+func serviceUsesExecutable(names []string, target string, query func(string) (string, error)) bool {
+	for _, name := range names {
+		binary, e := query(name)
+		if e != nil {
+			continue
+		}
+		if sameFilePath(serviceExePath(binary), target) {
+			return true
+		}
+	}
+	return false
+}
 
 type installTransactionOps struct {
 	Connect          func() error

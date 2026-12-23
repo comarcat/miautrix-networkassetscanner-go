@@ -87,7 +87,7 @@ feed:
 		}
 		completed[x.ip.String()] = true
 		timedOut := x.ms > float64(timeout.Microseconds())/1000 || errors.Is(x.err, probe.ErrNoReply) || (x.err == nil && x.mac == "")
-		if x.err != nil && !errors.Is(x.err, probe.ErrNoReply) && !timedOut {
+		if x.err != nil && !errors.Is(x.err, probe.ErrNoReply) {
 			errs = append(errs, model.Error{Scope: model.ScopeHost, Target: x.ip.String(), Method: model.MethodARP, Message: x.err.Error()})
 		}
 		if x.mac != "" {
@@ -213,7 +213,7 @@ feed:
 			}
 			continue
 		}
-		if !x.sent {
+		if !x.sent || x.at.IsZero() {
 			continue
 		}
 		r.Sent++

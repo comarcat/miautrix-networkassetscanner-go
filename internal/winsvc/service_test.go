@@ -68,6 +68,27 @@ func TestCopySkipSamePath(t *testing.T) {
 	}
 }
 
+func TestServiceUsesExecutableSkipsUnreadableServices(t *testing.T) {
+	target := `C:\Program Files\mnas-go\mnas-go.exe`
+	names := []string{"protected", "missing", "other"}
+	query := func(name string) (string, error) {
+		switch name {
+		case "protected":
+			return "", errors.New("access denied")
+		case "missing":
+			return "", errors.New("not found")
+		default:
+			return `"C:\Program Files\mnas-go\mnas-go.exe" service run --name other`, nil
+		}
+	}
+	if !serviceUsesExecutable(names, target, query) {
+		t.Fatal("matching readable service not detected")
+	}
+	if serviceUsesExecutable(names[:2], target, query) {
+		t.Fatal("unreadable services treated as users of executable")
+	}
+}
+
 func TestStatusRendering(t *testing.T) {
 	doc := StatusDocument{State: "running", Account: `NT SERVICE\mnas-go-eval`, SIDType: "restricted (3)", BinaryPath: `C:\Program Files\mnas-go\mnas-go.exe`, Args: "interfaces --format json", OutDir: `C:\ProgramData\mnas-go\out`}
 	text, e := RenderStatus(doc, "text")
