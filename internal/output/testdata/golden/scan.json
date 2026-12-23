@@ -39,20 +39,24 @@
       "interface": "eth0",
       "interfaceIndex": 2,
       "reach": "routed",
-      "addresses": 2,
+      "addresses": 5,
       "alive": 2,
-      "refusalRatio": 0,
+      "refusalRatio": 0.8,
       "suspectRefusals": true,
       "durationMs": 0,
       "hosts": [
         {
-          "ip": "10.0.0.2",
+          "ip": "10.0.0.3",
           "alive": true,
           "methods": [
             "icmp"
           ],
+          "mac": "00:15:5d:01:02:04",
           "macPrivate": false,
-          "hostname": "srv2",
+          "vendor": "Microsoft",
+          "hostname": "srv3",
+          "type": "VirtualMachine",
+          "confidence": 50,
           "rttMs": 0,
           "suspect": false
         },

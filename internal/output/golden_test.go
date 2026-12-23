@@ -21,7 +21,7 @@ func fixtures() map[string]any {
 	base := model.Document{Tool: "mnas-go", Version: "0.1.0", Command: "scan", StartedAt: t, CompletedAt: t.Add(time.Second), DurationMs: 1000}
 	host := model.Host{OS: "linux", OSVersion: "6.1", Arch: "amd64", User: "tech"}
 	scan := &model.ScanReport{Document: base, Host: host, Options: model.Options{Methods: []string{"arp", "icmp"}, Ports: []int{22, 80}, Rate: 100, Concurrency: 4, TimeoutMs: 1000, RefusalThreshold: .8}, Excluded: []string{"10.0.0.2"}, Ranges: []model.Range{
-		{Target: "10.0.0.0/24", Interface: "eth0", InterfaceIndex: 2, Reach: model.ReachRouted, Addresses: 2, Alive: 2, SuspectRefusals: true, Hosts: []model.HostResult{{IP: "10.0.0.10", Alive: true, Methods: []string{"arp"}, MAC: "00:15:5d:01:02:03", Hostname: "srv10", Vendor: "Microsoft", Type: "WindowsServer", Confidence: 80, RTTMs: .84, OpenPorts: []int{22}, RefusedPorts: []int{80}, MACPrivate: true, Suspect: true}, {IP: "10.0.0.2", Alive: true, Methods: []string{"icmp"}, Hostname: "srv2", RTTMs: .04}}, Errors: []model.Error{{Scope: model.ScopeHost, Target: "10.0.0.9", Method: "dns", Message: "lookup failed for srv10 at 10.0.0.10"}}},
+		{Target: "10.0.0.0/24", Interface: "eth0", InterfaceIndex: 2, Reach: model.ReachRouted, Addresses: 5, Alive: 2, RefusalRatio: .8, SuspectRefusals: true, Hosts: []model.HostResult{{IP: "10.0.0.10", Alive: true, Methods: []string{"arp"}, MAC: "00:15:5d:01:02:03", Hostname: "srv10", Vendor: "Microsoft", Type: "WindowsServer", Confidence: 80, RTTMs: .84, OpenPorts: []int{22}, RefusedPorts: []int{80}, MACPrivate: true, Suspect: true}, {IP: "10.0.0.3", Alive: true, Methods: []string{"icmp"}, MAC: "00:15:5d:01:02:04", Hostname: "srv3", Vendor: "Microsoft", Type: "VirtualMachine", Confidence: 50}}, Errors: []model.Error{{Scope: model.ScopeHost, Target: "10.0.0.9", Method: "dns", Message: "lookup failed for srv10 at 10.0.0.10"}}},
 		{Target: "10.0.1.0/24"},
 	}}
 	iface := &model.InterfacesReport{Document: base, Host: host, Interfaces: []model.Interface{{Name: "eth0", Index: 2, Up: true, MTU: 1500, IPv4: []string{"10.0.0.1/24"}, IPv6: []string{"fe80::1/64"}, Gateways: []string{"10.0.0.254"}}}}
@@ -42,6 +42,35 @@ func mustRedact(v any) any {
 	return x
 }
 func TestGoldensAndRoundTrips(t *testing.T) {
+	scan := fixtures()["scan"].(*model.ScanReport)
+	excluded := map[string]bool{}
+	for _, ip := range scan.Excluded {
+		excluded[ip] = true
+	}
+	for _, r := range scan.Ranges {
+		alive := 0
+		suspect := false
+		for _, h := range r.Hosts {
+			if excluded[h.IP] {
+				t.Fatalf("excluded address %s also appears as a host", h.IP)
+			}
+			if h.Alive {
+				alive++
+			}
+			if h.Suspect {
+				suspect = true
+			}
+			if h.Type == "" || h.Vendor == "" || h.Confidence == 0 {
+				t.Fatalf("host lacks classification evidence: %+v", h)
+			}
+		}
+		if alive != r.Alive {
+			t.Fatalf("range %s alive=%d but fixture has %d alive hosts", r.Target, r.Alive, alive)
+		}
+		if r.SuspectRefusals && (r.RefusalRatio < scan.Options.RefusalThreshold || !suspect) {
+			t.Fatalf("inconsistent suspect refusal fixture: %+v", r)
+		}
+	}
 	for name, doc := range fixtures() {
 		for _, format := range []string{"json", "xml"} {
 			t.Run(name+"/"+format, func(t *testing.T) {

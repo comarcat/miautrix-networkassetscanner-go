@@ -31,7 +31,7 @@
     "redacted": true
   },
   "excluded": [
-    "r1.h1"
+    "r0.h1"
   ],
   "ranges": [
     {
@@ -39,9 +39,9 @@
       "interface": "if2",
       "interfaceIndex": 2,
       "reach": "routed",
-      "addresses": 2,
+      "addresses": 5,
       "alive": 2,
-      "refusalRatio": 0,
+      "refusalRatio": 0.8,
       "suspectRefusals": true,
       "durationMs": 0,
       "hosts": [
@@ -51,8 +51,12 @@
           "methods": [
             "icmp"
           ],
+          "mac": "00:15:5d:xx:xx:xx",
           "macPrivate": false,
+          "vendor": "Microsoft",
           "hostname": "host-1",
+          "type": "VirtualMachine",
+          "confidence": 50,
           "rttMs": 0,
           "suspect": false
         },
@@ -81,7 +85,7 @@
       "errors": [
         {
           "scope": "host",
-          "target": "r0.h1",
+          "target": "r0.h2",
           "method": "dns",
           "message": "lookup failed for host-2 at r1.h2"
         }
