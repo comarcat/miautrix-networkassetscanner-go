@@ -106,6 +106,7 @@ type ifaceJSON struct {
 type interfacesJSON struct {
 	docJSON
 	Interfaces []ifaceJSON `json:"interfaces,omitempty"`
+	Errors     []errJSON   `json:"errors,omitempty"`
 }
 type neighborJSON struct {
 	IP             string              `json:"ip"`
@@ -118,6 +119,7 @@ type neighborJSON struct {
 type neighborsJSON struct {
 	docJSON
 	Neighbors []neighborJSON `json:"neighbors,omitempty"`
+	Errors    []errJSON      `json:"errors,omitempty"`
 }
 type benchOptsJSON struct {
 	ConcurrencyLevels []int    `json:"concurrencyLevels,omitempty"`
@@ -256,14 +258,14 @@ func scanView(d model.ScanReport) any {
 	return v
 }
 func interfacesView(d model.InterfacesReport) any {
-	v := interfacesJSON{docJSON: base(d.Document, d.Host)}
+	v := interfacesJSON{docJSON: base(d.Document, d.Host), Errors: errorsView(d.Errors)}
 	for _, x := range d.Interfaces {
 		v.Interfaces = append(v.Interfaces, ifaceJSON{x.Name, x.Index, x.MAC, x.Type, x.Up, x.IPv4, x.IPv6, x.Gateways, intp(x.MTU)})
 	}
 	return v
 }
 func neighborsView(d model.NeighborsReport) any {
-	v := neighborsJSON{docJSON: base(d.Document, d.Host)}
+	v := neighborsJSON{docJSON: base(d.Document, d.Host), Errors: errorsView(d.Errors)}
 	for _, x := range d.Neighbors {
 		v.Neighbors = append(v.Neighbors, neighborJSON{x.IP, x.MAC, x.Interface, intp(x.InterfaceIndex), x.State, x.Vendor})
 	}
@@ -690,22 +692,28 @@ func writeXML(w io.Writer, doc any) error {
 		}
 		close(0, "scan")
 	case *model.InterfacesReport:
-		if len(d.Interfaces) == 0 {
+		if len(d.Interfaces) == 0 && len(d.Errors) == 0 {
 			noChildrenClose(0, "interfaces", hdr(d.Document, d.Host))
 		} else {
 			open(0, "interfaces", hdr(d.Document, d.Host)...)
 			for _, x := range d.Interfaces {
 				empty(1, "interface", "name", x.Name, "index", strconv.Itoa(x.Index), "mac", x.MAC, "type", string(x.Type), "up", strconv.FormatBool(x.Up), "ipv4", list(x.IPv4), "ipv6", list(x.IPv6), "gateways", list(x.Gateways), "mtu", strconv.Itoa(x.MTU))
 			}
+			for _, x := range d.Errors {
+				empty(1, "error", "scope", string(x.Scope), "target", x.Target, "method", x.Method, "message", x.Message)
+			}
 			close(0, "interfaces")
 		}
 	case *model.NeighborsReport:
-		if len(d.Neighbors) == 0 {
+		if len(d.Neighbors) == 0 && len(d.Errors) == 0 {
 			noChildrenClose(0, "neighbors", hdr(d.Document, d.Host))
 		} else {
 			open(0, "neighbors", hdr(d.Document, d.Host)...)
 			for _, x := range d.Neighbors {
 				empty(1, "neighbor", "ip", x.IP, "mac", x.MAC, "interface", x.Interface, "interfaceIndex", strconv.Itoa(x.InterfaceIndex), "state", string(x.State), "vendor", x.Vendor)
+			}
+			for _, x := range d.Errors {
+				empty(1, "error", "scope", string(x.Scope), "target", x.Target, "method", x.Method, "message", x.Message)
 			}
 			close(0, "neighbors")
 		}

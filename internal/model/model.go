@@ -76,6 +76,7 @@ type InterfacesReport struct {
 	Document
 	Host       Host
 	Interfaces []Interface
+	Errors     []Error
 }
 type Interface struct {
 	Name     string
@@ -92,6 +93,7 @@ type NeighborsReport struct {
 	Document
 	Host      Host
 	Neighbors []Neighbor
+	Errors    []Error
 }
 type Neighbor struct {
 	IP             string
