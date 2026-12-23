@@ -207,6 +207,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		var usageErr app.UsageError
 		if errors.As(e, &usageErr) {
 			fmt.Fprintln(stderr, e)
+			usage(stderr, commandUsage(cmd))
 			return 2
 		}
 		fmt.Fprintln(stderr, e)
