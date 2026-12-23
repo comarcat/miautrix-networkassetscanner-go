@@ -5,6 +5,7 @@ package netif
 import (
 	"context"
 	"encoding/binary"
+	"fmt"
 	"github.com/comarcat/miautrix-network-asset-scanner/src/Miautrix.NetworkScanner.Cli.Go/internal/model"
 	"net"
 	"net/netip"
@@ -61,7 +62,7 @@ func BestInterface(ctx context.Context, dst netip.Addr) (int, error) {
 		}
 	}
 	if idx == 0 {
-		return 0, os.ErrNotExist
+		return 0, fmt.Errorf("no IPv4 route to %s", dst)
 	}
 	return idx, nil
 }
@@ -112,14 +113,27 @@ func ParseRoutes(s string) []Route {
 		if !valid {
 			continue
 		}
-		ix, _ := strconv.Atoi(f[0])
-		met, _ := strconv.Atoi(f[6])
+		ix, err := ifIndexByName(f[0])
+		if err != nil {
+			continue
+		}
+		met, err := strconv.Atoi(f[6])
+		if err != nil {
+			continue
+		}
 		out = append(out, Route{netip.PrefixFrom(netip.AddrFrom4(da), bits).Masked(), ix, met})
 	}
 	return out
 }
 
 var readRoute = func() string { b, _ := os.ReadFile("/proc/net/route"); return string(b) }
+var ifIndexByName = func(name string) (int, error) {
+	iface, err := net.InterfaceByName(name)
+	if err != nil {
+		return 0, err
+	}
+	return iface.Index, nil
+}
 
 func linuxGateways() map[int][]string {
 	m := map[int][]string{}
@@ -136,7 +150,7 @@ func linuxGateways() map[int][]string {
 		}
 		var b [4]byte
 		binary.LittleEndian.PutUint32(b[:], uint32(g))
-		idx, err := strconv.Atoi(f[0])
+		idx, err := ifIndexByName(f[0])
 		if err == nil {
 			m[idx] = append(m[idx], netip.AddrFrom4(b).String())
 		}
