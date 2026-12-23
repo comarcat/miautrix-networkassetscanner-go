@@ -56,19 +56,9 @@ func Bench(ctx context.Context, o BenchOptions) (any, error) {
 		if len(rs) != 1 || !strings.Contains(rs[0].Target, "/") {
 			return nil, UsageError{fmt.Errorf("bench arp requires one CIDR")}
 		}
-		levels := []int{}
-		for _, v := range split(o.Concurrency) {
-			n, pe := strconv.Atoi(v)
-			if pe != nil || n < 1 {
-				return nil, UsageError{fmt.Errorf("invalid concurrency %q", v)}
-			}
-			levels = append(levels, n)
-		}
-		if len(levels) == 0 {
-			return nil, UsageError{fmt.Errorf("concurrency must not be empty")}
-		}
-		if hasDuplicateInts(levels) {
-			return nil, UsageError{fmt.Errorf("duplicate concurrency value")}
+		levels, pe := parseUniquePositiveInts(o.Concurrency, "concurrency")
+		if pe != nil {
+			return nil, UsageError{pe}
 		}
 		reach, _, _, er := netif.Resolve(ctx, ifs, rs[0].First, rs[0].Last)
 		if er != nil || reach != model.ReachOnlink {
@@ -98,7 +88,9 @@ func Bench(ctx context.Context, o BenchOptions) (any, error) {
 				if len(rep.Runs) == 0 {
 					rep.Baseline = len(base)
 				}
-				rep.Runs = append(rep.Runs, bench.Arp(ctx, addrs, base, n, i, dur))
+				run, hostErrors := bench.Arp(ctx, addrs, base, n, i, dur)
+				rep.Runs = append(rep.Runs, run)
+				rep.Errors = append(rep.Errors, hostErrors...)
 				if !waitCooldown(ctx, cool) {
 					break
 				}
@@ -115,19 +107,9 @@ func Bench(ctx context.Context, o BenchOptions) (any, error) {
 		return rep, nil
 	}
 	methods := split(o.Methods)
-	rates := []int{}
-	for _, v := range split(o.Rates) {
-		n, pe := strconv.Atoi(v)
-		if pe != nil {
-			return nil, UsageError{fmt.Errorf("invalid rate %q", v)}
-		}
-		rates = append(rates, n)
-	}
-	if len(rates) == 0 {
-		return nil, UsageError{fmt.Errorf("rates must not be empty")}
-	}
-	if hasDuplicateInts(rates) {
-		return nil, UsageError{fmt.Errorf("duplicate rate value")}
+	rates, pe := parseUniquePositiveInts(o.Rates, "rate")
+	if pe != nil {
+		return nil, UsageError{pe}
 	}
 	ports, pe := parsePorts(o.Ports)
 	if pe != nil {
@@ -206,13 +188,26 @@ func hasMethod(ms []string, want string) bool {
 	}
 	return false
 }
-func hasDuplicateInts(v []int) bool {
+func parseUniquePositiveInts(input, name string) ([]int, error) {
+	parts := split(input)
+	if len(parts) == 0 {
+		if name == "concurrency" {
+			return nil, fmt.Errorf("concurrency must not be empty")
+		}
+		return nil, fmt.Errorf("%ss must not be empty", name)
+	}
 	seen := map[int]bool{}
-	for _, n := range v {
+	values := make([]int, 0, len(parts))
+	for _, part := range parts {
+		n, err := strconv.Atoi(part)
+		if err != nil || n < 1 {
+			return nil, fmt.Errorf("invalid %s %q", name, part)
+		}
 		if seen[n] {
-			return true
+			return nil, fmt.Errorf("duplicate %s value", name)
 		}
 		seen[n] = true
+		values = append(values, n)
 	}
-	return false
+	return values, nil
 }

@@ -59,3 +59,15 @@ func TestICMPLoopback(t *testing.T) {
 		t.Fatalf("loopback ICMP: rtt=%v answered=%v", got, ok)
 	}
 }
+
+type passLimiter struct{}
+
+func (passLimiter) Wait(context.Context) error { return nil }
+func TestTCPReturnsContextErrorAfterDialCancellation(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	_, _, e := TCP(ctx, netip.MustParseAddr("127.0.0.1"), 1, time.Second, passLimiter{})
+	if !errors.Is(e, context.Canceled) {
+		t.Fatalf("err=%v", e)
+	}
+}

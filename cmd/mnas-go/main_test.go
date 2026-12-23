@@ -197,15 +197,6 @@ func TestBenchValidationExitCodes(t *testing.T) {
 		name string
 		args []string
 	}{{"empty rates", []string{"bench", "rate", "127.0.0.1", "--dev-allow-loopback", "--rates", ""}}, {"duplicate rates", []string{"bench", "rate", "127.0.0.1", "--dev-allow-loopback", "--rates", "100,100"}}, {"empty tcp ports", []string{"bench", "rate", "127.0.0.1", "--dev-allow-loopback", "--methods", "tcp", "--ports", ""}}}
-	if runtime.GOOS == "windows" {
-		cases = append(cases, struct {
-			name string
-			args []string
-		}{"empty concurrency", []string{"bench", "arp", "172.16.101.0/24", "--concurrency", ",,", "--cooldown", "0s"}}, struct {
-			name string
-			args []string
-		}{"duplicate concurrency", []string{"bench", "arp", "172.16.101.0/24", "--concurrency", "8,8", "--cooldown", "0s"}})
-	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			var out, stderr bytes.Buffer

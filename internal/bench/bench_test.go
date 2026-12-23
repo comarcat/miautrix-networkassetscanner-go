@@ -2,6 +2,9 @@ package bench
 
 import (
 	"context"
+	"errors"
+	"github.com/comarcat/miautrix-network-asset-scanner/src/Miautrix.NetworkScanner.Cli.Go/internal/model"
+	"github.com/comarcat/miautrix-network-asset-scanner/src/Miautrix.NetworkScanner.Cli.Go/internal/probe"
 	"net"
 	"net/netip"
 	"sync/atomic"
@@ -66,7 +69,10 @@ func TestArpConcurrencyHeldUntilCallReturns(t *testing.T) {
 		active.Add(-1)
 		return "00:11:22:33:44:55", nil
 	}
-	ArpWith(context.Background(), addrs, nil, n, 1, time.Second, send)
+	_, errs := ArpWith(context.Background(), addrs, nil, n, 1, time.Second, send)
+	if len(errs) != 0 {
+		t.Fatal(errs)
+	}
 	if got := maxActive.Load(); got != n {
 		t.Fatalf("maximum concurrent calls=%d, want %d", got, n)
 	}
@@ -87,11 +93,53 @@ func TestPercentileTable(t *testing.T) {
 }
 func TestArpSlowMACIsFoundAndTimedOut(t *testing.T) {
 	ip := netip.MustParseAddr("10.0.0.1")
-	r := ArpWith(context.Background(), []netip.Addr{ip}, nil, 1, 1, time.Millisecond, func(context.Context, netip.Addr) (string, error) {
+	r, _ := ArpWith(context.Background(), []netip.Addr{ip}, nil, 1, 1, time.Millisecond, func(context.Context, netip.Addr) (string, error) {
 		time.Sleep(3 * time.Millisecond)
 		return "00:11:22:33:44:55", nil
 	})
 	if r.Found != 1 || r.Timeouts != 1 {
 		t.Fatalf("run=%+v", r)
+	}
+}
+func TestRateUsesSendTimeNotCompletionTime(t *testing.T) {
+	addrs := make([]netip.Addr, 20)
+	for i := range addrs {
+		addrs[i] = netip.MustParseAddr("127.0.0.1")
+	}
+	fake := func(ctx context.Context, _ netip.Addr, _ time.Duration, l probe.Limiter) (time.Duration, bool, error) {
+		if e := l.Wait(ctx); e != nil {
+			return 0, false, e
+		}
+		time.Sleep(300 * time.Millisecond)
+		return 0, true, nil
+	}
+	r, e := RateWith(context.Background(), "icmp", 50, addrs, nil, time.Second, RateProbeFuncs{ICMP: fake})
+	if len(e) != 0 || r.Sent != 20 {
+		t.Fatalf("run=%+v errors=%v", r, e)
+	}
+	if r.ActualRate < 42.5 || r.ActualRate > 57.5 {
+		t.Fatalf("actualRate=%0.1f, want within 15%% of 50", r.ActualRate)
+	}
+}
+func TestArpSendsHostErrorsAndSkipsCancelledCall(t *testing.T) {
+	ip := netip.MustParseAddr("10.0.0.9")
+	r, errs := ArpWith(context.Background(), []netip.Addr{ip}, nil, 1, 1, time.Second, func(context.Context, netip.Addr) (string, error) { return "", errors.New("send failed") })
+	if len(errs) != 1 || errs[0].Scope != model.ScopeHost || r.Timeouts != 0 {
+		t.Fatalf("run=%+v errors=%+v", r, errs)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan model.BenchArpRun, 1)
+	go func() {
+		run, _ := ArpWith(ctx, []netip.Addr{ip}, nil, 1, 1, time.Second, func(context.Context, netip.Addr) (string, error) {
+			time.Sleep(25 * time.Millisecond)
+			return "00:11:22:33:44:55", nil
+		})
+		done <- run
+	}()
+	time.Sleep(5 * time.Millisecond)
+	cancel()
+	run := <-done
+	if run.Found != 0 || run.Timeouts != 0 {
+		t.Fatalf("cancelled call counted: %+v", run)
 	}
 }

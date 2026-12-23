@@ -2,15 +2,17 @@ package bench
 
 import (
 	"context"
+	"errors"
 	"fmt"
-	"github.com/comarcat/miautrix-network-asset-scanner/src/Miautrix.NetworkScanner.Cli.Go/internal/model"
-	"github.com/comarcat/miautrix-network-asset-scanner/src/Miautrix.NetworkScanner.Cli.Go/internal/probe"
-	"golang.org/x/time/rate"
 	"math"
 	"net/netip"
 	"sort"
 	"sync"
 	"time"
+
+	"github.com/comarcat/miautrix-network-asset-scanner/src/Miautrix.NetworkScanner.Cli.Go/internal/model"
+	"github.com/comarcat/miautrix-network-asset-scanner/src/Miautrix.NetworkScanner.Cli.Go/internal/probe"
+	"golang.org/x/time/rate"
 )
 
 type noop struct{}
@@ -18,9 +20,11 @@ type noop struct{}
 func (noop) Wait(context.Context) error { return nil }
 
 type arpResult struct {
-	ip  netip.Addr
-	mac string
-	ms  float64
+	ip        netip.Addr
+	mac       string
+	ms        float64
+	err       error
+	cancelled bool
 }
 
 func Percentile(x []float64, p float64) float64 {
@@ -38,11 +42,10 @@ func Percentile(x []float64, p float64) float64 {
 	}
 	return v[i]
 }
-func Arp(ctx context.Context, addrs []netip.Addr, baseline map[string]bool, n, repeat int, timeout time.Duration) model.BenchArpRun {
+func Arp(ctx context.Context, addrs []netip.Addr, baseline map[string]bool, n, repeat int, timeout time.Duration) (model.BenchArpRun, []model.Error) {
 	return ArpWith(ctx, addrs, baseline, n, repeat, timeout, func(_ context.Context, ip netip.Addr) (string, error) { return probe.SendARPSync(ip) })
 }
-
-func ArpWith(ctx context.Context, addrs []netip.Addr, baseline map[string]bool, n, repeat int, timeout time.Duration, send func(context.Context, netip.Addr) (string, error)) model.BenchArpRun {
+func ArpWith(ctx context.Context, addrs []netip.Addr, baseline map[string]bool, n, repeat int, timeout time.Duration, send func(context.Context, netip.Addr) (string, error)) (model.BenchArpRun, []model.Error) {
 	jobs := make(chan netip.Addr)
 	out := make(chan arpResult, len(addrs))
 	start := time.Now()
@@ -56,8 +59,8 @@ func ArpWith(ctx context.Context, addrs []netip.Addr, baseline map[string]bool, 
 					return
 				}
 				t := time.Now()
-				mac, _ := send(ctx, ip)
-				out <- arpResult{ip, mac, float64(time.Since(t).Microseconds()) / 1000}
+				mac, e := send(ctx, ip)
+				out <- arpResult{ip: ip, mac: mac, ms: float64(time.Since(t).Microseconds()) / 1000, err: e, cancelled: ctx.Err() != nil}
 			}
 		}()
 	}
@@ -75,18 +78,28 @@ feed:
 	r := model.BenchArpRun{Concurrency: n, Repeat: repeat, DurationMs: time.Since(start).Milliseconds()}
 	ms := []float64{}
 	found := map[string]bool{}
+	completed := map[string]bool{}
+	var errs []model.Error
 	for x := range out {
 		ms = append(ms, x.ms)
+		if x.cancelled {
+			continue
+		}
+		completed[x.ip.String()] = true
+		timedOut := x.ms > float64(timeout.Microseconds())/1000 || errors.Is(x.err, probe.ErrNoReply) || (x.err == nil && x.mac == "")
+		if x.err != nil && !errors.Is(x.err, probe.ErrNoReply) && !timedOut {
+			errs = append(errs, model.Error{Scope: model.ScopeHost, Target: x.ip.String(), Method: model.MethodARP, Message: x.err.Error()})
+		}
 		if x.mac != "" {
 			r.Found++
 			found[x.ip.String()] = true
 		}
-		if x.mac == "" || x.ms > float64(timeout.Microseconds())/1000 {
+		if timedOut {
 			r.Timeouts++
 		}
 	}
 	for ip := range baseline {
-		if !found[ip] {
+		if completed[ip] && !found[ip] {
 			r.MissedBaseline++
 		}
 	}
@@ -97,9 +110,29 @@ feed:
 		r.AvgCallMs /= float64(len(ms))
 		r.P95CallMs = Percentile(ms, .95)
 	}
-	return r
+	return r, errs
+}
+
+type RateProbeFuncs struct {
+	ICMP func(context.Context, netip.Addr, time.Duration, probe.Limiter) (time.Duration, bool, error)
+	TCP  func(context.Context, netip.Addr, int, time.Duration, probe.Limiter) (bool, bool, error)
+}
+type stampedLimiter struct {
+	base probe.Limiter
+	at   time.Time
+}
+
+func (l *stampedLimiter) Wait(ctx context.Context) error {
+	if e := l.base.Wait(ctx); e != nil {
+		return e
+	}
+	l.at = time.Now()
+	return nil
 }
 func Rate(ctx context.Context, method string, rateN int, addrs []netip.Addr, ports []int, timeout time.Duration) (model.BenchRateRun, []model.Error) {
+	return RateWith(ctx, method, rateN, addrs, ports, timeout, RateProbeFuncs{ICMP: probe.ICMP, TCP: probe.TCP})
+}
+func RateWith(ctx context.Context, method string, rateN int, addrs []netip.Addr, ports []int, timeout time.Duration, probes RateProbeFuncs) (model.BenchRateRun, []model.Error) {
 	conc := rateN * int(math.Ceil(timeout.Seconds()))
 	if conc < 16 {
 		conc = 16
@@ -113,7 +146,7 @@ func Rate(ctx context.Context, method string, rateN int, addrs []netip.Addr, por
 		ip   netip.Addr
 		port int
 	}
-	type res struct {
+	type result struct {
 		o, r, a, sent bool
 		at            time.Time
 		err           error
@@ -124,7 +157,7 @@ func Rate(ctx context.Context, method string, rateN int, addrs []netip.Addr, por
 		total *= len(ports)
 	}
 	jobs := make(chan job)
-	out := make(chan res, total)
+	out := make(chan result, total)
 	var wg sync.WaitGroup
 	start := time.Now()
 	for i := 0; i < conc; i++ {
@@ -135,47 +168,39 @@ func Rate(ctx context.Context, method string, rateN int, addrs []netip.Addr, por
 				if ctx.Err() != nil {
 					return
 				}
+				stamp := &stampedLimiter{base: lim}
 				if method == "icmp" {
-					_, a, err := probe.ICMP(ctx, j.ip, timeout, lim)
-					out <- res{a: a, sent: err == nil, at: time.Now(), err: err, ip: j.ip}
+					_, a, e := probes.ICMP(ctx, j.ip, timeout, stamp)
+					out <- result{a: a, sent: e == nil, at: stamp.at, err: e, ip: j.ip}
 				} else {
-					o, r, err := probe.TCP(ctx, j.ip, j.port, timeout, lim)
-					out <- res{o: o, r: r, sent: err == nil, at: time.Now(), err: err, ip: j.ip}
+					o, r, e := probes.TCP(ctx, j.ip, j.port, timeout, stamp)
+					out <- result{o: o, r: r, sent: e == nil, at: stamp.at, err: e, ip: j.ip}
 				}
 			}
 		}()
 	}
+feed:
 	for _, ip := range addrs {
 		if method == "icmp" {
 			select {
 			case jobs <- job{ip: ip}:
 			case <-ctx.Done():
-				break
+				break feed
 			}
 		} else {
-			for _, p := range ports {
-				if ctx.Err() != nil {
-					break
-				}
+			for _, port := range ports {
 				select {
-				case jobs <- job{ip: ip, port: p}:
+				case jobs <- job{ip: ip, port: port}:
 				case <-ctx.Done():
-					break
+					break feed
 				}
 			}
-			if ctx.Err() != nil {
-				break
-			}
-		}
-		if ctx.Err() != nil {
-			break
 		}
 	}
 	close(jobs)
 	wg.Wait()
 	close(out)
-	d := time.Since(start)
-	r := model.BenchRateRun{Method: method, Rate: rateN, DurationMs: d.Milliseconds()}
+	r := model.BenchRateRun{Method: method, Rate: rateN, DurationMs: time.Since(start).Milliseconds()}
 	if method == "tcp" {
 		r.Ports = ports
 	}
@@ -208,7 +233,7 @@ func Rate(ctx context.Context, method string, rateN int, addrs []netip.Addr, por
 			r.Refused++
 		}
 	}
-	if r.Sent > 0 && !first.IsZero() && last.After(first) {
+	if r.Sent > 1 && !first.IsZero() && last.After(first) {
 		r.ActualRate = float64(r.Sent) / last.Sub(first).Seconds()
 	}
 	return r, errs

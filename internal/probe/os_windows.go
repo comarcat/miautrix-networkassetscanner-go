@@ -106,9 +106,9 @@ func SendARPSync(ip netip.Addr) (string, error) {
 	addr := ip.As4()
 	var mac [6]byte
 	size := uint32(len(mac))
-	r1, _, callErr := iphlpapi.NewProc("SendARP").Call(uintptr(binary.LittleEndian.Uint32(addr[:])), 0, uintptr(unsafe.Pointer(&mac[0])), uintptr(unsafe.Pointer(&size)))
+	r1, _, _ := iphlpapi.NewProc("SendARP").Call(uintptr(binary.LittleEndian.Uint32(addr[:])), 0, uintptr(unsafe.Pointer(&mac[0])), uintptr(unsafe.Pointer(&size)))
 	if r1 != 0 {
-		return "", callErr
+		return "", ErrNoReply
 	}
 	if size != uint32(len(mac)) {
 		return "", nil
