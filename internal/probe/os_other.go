@@ -3,7 +3,9 @@
 package probe
 
 import (
+	"bytes"
 	"context"
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"net"
@@ -35,8 +37,15 @@ func icmpEcho(ctx context.Context, ip netip.Addr, timeout time.Duration) (time.D
 	}
 	_ = conn.SetDeadline(deadline)
 	start := time.Now()
-	msg := icmp.Message{Type: ipv4.ICMPTypeEcho, Code: 0, Body: &icmp.Echo{ID: 1, Seq: 1, Data: []byte("mnas")}}
-	b, _ := msg.Marshal(nil)
+	payload := make([]byte, 8)
+	if _, err := rand.Read(payload); err != nil {
+		return 0, false, fmt.Errorf("generate ICMP payload: %w", err)
+	}
+	msg := icmp.Message{Type: ipv4.ICMPTypeEcho, Code: 0, Body: &icmp.Echo{ID: 1, Seq: 1, Data: payload}}
+	b, err := msg.Marshal(nil)
+	if err != nil {
+		return 0, false, err
+	}
 	if _, err = conn.WriteTo(b, &net.UDPAddr{IP: ip.AsSlice()}); err != nil {
 		return 0, false, err
 	}
@@ -58,7 +67,7 @@ func icmpEcho(ctx context.Context, ip netip.Addr, timeout time.Duration) (time.D
 			continue
 		}
 		echo, ok := reply.Body.(*icmp.Echo)
-		if !ok || echo.ID != 1 || echo.Seq != 1 {
+		if !ok || echo.Seq != 1 || !bytes.Equal(echo.Data, payload) {
 			continue
 		}
 		return time.Since(start), true, nil
