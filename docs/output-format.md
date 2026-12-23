@@ -4,7 +4,7 @@ Every command prints one document, in JSON (default) or XML (`--format xml`). Bo
 
 ## Rules
 
-- **JSON:** camelCase keys. Fields that are empty, zero-valued or unknown are omitted, except booleans that carry meaning (`alive`, `suspect`, `elevated`, `redacted`), which are always present.
+- **JSON:** camelCase keys, 2-space indent, trailing newline. Empty strings, empty lists and unset optional numbers are omitted. Always written, even when zero or false: every boolean; every field of the `options` block; every count, ratio and duration of report, range and run records (`addresses`, `alive`, `refusalRatio`, `durationMs`, `found`, `timeouts`, `sent`, `answered`, `open`, `refused`, `events`, `baseline`, `missedBaseline`). `rttMs` is written whenever ICMP answered. A zero time is omitted.
 - **XML:** UTF-8, no namespace. **Data goes in attributes, not in child elements.** Each record is one element, usually self-closing. Lists of simple values (methods, ports) are one attribute with comma-separated values. Child elements are used only for repeated records (`range`, `host`, `interface`, `neighbor`, `run`, `event`, `error`). Empty attributes are omitted.
 - **Times:** UTC, RFC 3339 with milliseconds (`2026-12-23T02:54:18.123Z`). **Durations:** integer milliseconds in fields ending in `Ms`, except `rttMs`, `avgCallMs` and `p95CallMs`, which may have decimals.
 - **MAC addresses:** lower case, colon separated (`00:15:5d:01:02:03`).
@@ -148,9 +148,11 @@ JSON: `"kind": "rate", "targets", "addresses", "options": { "methods": ["icmp","
 |---|---|
 | IPv4 address | `r<range index>.h<host index>`, e.g. `r1.h5`. Ranges become `range1`, `range2`... |
 | MAC | first three bytes kept, rest `xx` (`00:15:5d:xx:xx:xx`), so the vendor still shows |
-| Host name | `host-<n>` |
-| Interface name | `if<index>` |
+| Host name | `host-<n>`, one counter across the whole document |
+| Interface address / gateway (`interfaces`) | `if<index>.a<n>/<prefix length>` / `if<index>.gw<n>` |
+| Interface name | `if<index>` (left empty when the original is empty) |
 | User | `redacted` |
 | Event `message` | omitted |
+| Error `message` | kept, with every known IP and host name replaced by its placeholder |
 
 Vendor, type, ports, counts and timings are kept.
