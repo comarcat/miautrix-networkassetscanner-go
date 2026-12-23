@@ -18,6 +18,7 @@ func List(ctx context.Context) ([]model.Interface, error) {
 	size := uint32(15000)
 	var storage []uint64
 	var buf []byte
+	loaded := false
 	for attempt := 0; attempt < 5; attempt++ {
 		storage = make([]uint64, (int(size)+7)/8)
 		buf = unsafe.Slice((*byte)(unsafe.Pointer(&storage[0])), len(storage)*8)
@@ -28,9 +29,10 @@ func List(ctx context.Context) ([]model.Interface, error) {
 		if err != nil {
 			return nil, err
 		}
+		loaded = true
 		break
 	}
-	if len(buf) == 0 {
+	if !loaded {
 		return nil, errors.New("GetAdaptersAddresses buffer retry limit exceeded")
 	}
 	var out []model.Interface

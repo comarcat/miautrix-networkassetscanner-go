@@ -43,7 +43,7 @@ func Read(ctx context.Context, filter string) ([]model.Neighbor, error) {
 		return nil, e
 	}
 	var tablePtr *mibIPNetTable2
-	r, _, e := getIPNetTable2.Call(uintptr(windows.AF_UNSPEC), uintptr(unsafe.Pointer(&tablePtr)))
+	r, _, _ := getIPNetTable2.Call(uintptr(windows.AF_UNSPEC), uintptr(unsafe.Pointer(&tablePtr)))
 	if r != 0 {
 		return nil, fmt.Errorf("GetIpNetTable2: %w", windows.Errno(r))
 	}
@@ -140,28 +140,4 @@ func convertRow(r mibIPNetRow2, names map[uint32]string) (model.Neighbor, bool) 
 		mac = ""
 	}
 	return model.Neighbor{IP: ip.String(), MAC: mac, Interface: names[r.InterfaceIndex], InterfaceIndex: int(r.InterfaceIndex), State: state}, true
-}
-
-func isBroadcast(ip string, prefixes []netip.Prefix) bool {
-	a, e := netip.ParseAddr(ip)
-	if e != nil || !a.Is4() {
-		return false
-	}
-	v := a.As4()
-	if v == [4]byte{255, 255, 255, 255} {
-		return true
-	}
-	for _, p := range prefixes {
-		if p.Contains(a) && p.Bits() < 31 {
-			ones := p.Bits()
-			mask := uint32(0xffffffff) << uint(32-ones)
-			addr := uint32(v[0])<<24 | uint32(v[1])<<16 | uint32(v[2])<<8 | uint32(v[3])
-			base := addr & mask
-			bc := base | ^mask
-			if addr == bc {
-				return true
-			}
-		}
-	}
-	return false
 }
