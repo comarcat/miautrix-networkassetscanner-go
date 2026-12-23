@@ -71,3 +71,17 @@ func TestArpConcurrencyHeldUntilCallReturns(t *testing.T) {
 		t.Fatalf("maximum concurrent calls=%d, want %d", got, n)
 	}
 }
+func TestPercentileTable(t *testing.T) {
+	cases := []struct {
+		name    string
+		values  []float64
+		p, want float64
+	}{{"empty", nil, .95, 0}, {"single", []float64{7}, .95, 7}, {"p50", []float64{4, 1, 3, 2}, .5, 2}, {"p95", []float64{1, 2, 3, 4, 5, 6, 7, 8, 9, 10}, .95, 10}, {"clamp", []float64{2, 1}, 2, 2}}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := Percentile(tc.values, tc.p); got != tc.want {
+				t.Fatalf("got %v want %v", got, tc.want)
+			}
+		})
+	}
+}

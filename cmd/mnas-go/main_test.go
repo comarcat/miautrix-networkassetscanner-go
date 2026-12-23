@@ -233,3 +233,23 @@ func TestCancelledBenchWritesInterruptedDocument(t *testing.T) {
 		t.Fatalf("errors=%+v", doc.Errors)
 	}
 }
+func TestBenchARPUnsupportedExitCode(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("non-Windows behavior")
+	}
+	var out, stderr bytes.Buffer
+	code := run(context.Background(), []string{"bench", "arp", "invalid"}, &out, &stderr)
+	if code != 2 || !bytes.Contains(stderr.Bytes(), []byte("bench arp needs Windows")) {
+		t.Fatalf("code=%d stdout=%s stderr=%s", code, out.String(), stderr.String())
+	}
+}
+func TestBenchARPRoutedRangeExitCode(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("Windows routing check")
+	}
+	var out, stderr bytes.Buffer
+	code := run(context.Background(), []string{"bench", "arp", "10.11.1.0/24", "--concurrency", "8", "--cooldown", "0s"}, &out, &stderr)
+	if code != 2 || !bytes.Contains(stderr.Bytes(), []byte("on-link")) {
+		t.Fatalf("code=%d stdout=%s stderr=%s", code, out.String(), stderr.String())
+	}
+}

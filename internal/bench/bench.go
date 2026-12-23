@@ -80,7 +80,7 @@ feed:
 		if x.mac != "" {
 			r.Found++
 			found[x.ip.String()] = true
-		} else if x.ms > float64(timeout.Microseconds())/1000 {
+		} else if x.mac == "" || x.ms > float64(timeout.Microseconds())/1000 {
 			r.Timeouts++
 		}
 	}

@@ -170,7 +170,7 @@ type Security struct {
 	DefenderVersion  string
 	EngineVersion    string
 	SignatureVersion string
-	Realtime         *bool
+	Realtime         string
 }
 type VersionReport struct {
 	Tool    string

@@ -155,7 +155,7 @@ type securityJSON struct {
 	DefenderVersion  string `json:"defenderVersion,omitempty"`
 	EngineVersion    string `json:"engineVersion,omitempty"`
 	SignatureVersion string `json:"signatureVersion,omitempty"`
-	Realtime         *bool  `json:"realtime,omitempty"`
+	Realtime         string `json:"realtime,omitempty"`
 }
 type rateRunJSON struct {
 	Method     string  `json:"method"`
@@ -743,9 +743,7 @@ func writeXML(w io.Writer, doc any) error {
 		p = append(p, "kind", string(d.Kind), "targets", d.Targets, "addresses", strconv.Itoa(d.Addresses), "methods", list(d.Options.Methods), "rates", list(d.Options.Rates), "ports", list(d.Options.Ports), "timeoutMs", strconv.FormatInt(d.Options.TimeoutMs, 10), "events", strconv.FormatBool(d.Options.Events), "redacted", strconv.FormatBool(d.Options.Redacted))
 		if d.Security != nil {
 			p = append(p, "defenderVersion", d.Security.DefenderVersion, "engineVersion", d.Security.EngineVersion, "signatureVersion", d.Security.SignatureVersion)
-			if d.Security.Realtime != nil {
-				p = append(p, "realtime", strconv.FormatBool(*d.Security.Realtime))
-			}
+			p = append(p, "realtime", d.Security.Realtime)
 		}
 		if len(d.Runs) == 0 && len(d.Events) == 0 && len(d.Errors) == 0 {
 			noChildrenClose(0, "bench", p)

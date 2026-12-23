@@ -27,6 +27,9 @@ type BenchOptions struct {
 }
 
 func Bench(ctx context.Context, o BenchOptions) (any, error) {
+	if o.Kind == "arp" && runtime.GOOS != "windows" {
+		return nil, UsageError{fmt.Errorf("bench arp needs Windows")}
+	}
 	start := time.Now().UTC()
 	dur, e := time.ParseDuration(o.Timeout)
 	if e != nil || dur <= 0 {
@@ -50,9 +53,6 @@ func Bench(ctx context.Context, o BenchOptions) (any, error) {
 	}
 	h, hostErrors := hostinfo.Current()
 	if o.Kind == "arp" {
-		if runtime.GOOS != "windows" {
-			return nil, UsageError{fmt.Errorf("bench arp needs Windows")}
-		}
 		if len(rs) != 1 || !strings.Contains(rs[0].Target, "/") {
 			return nil, UsageError{fmt.Errorf("bench arp requires one CIDR")}
 		}
