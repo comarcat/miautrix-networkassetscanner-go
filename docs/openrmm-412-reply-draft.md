@@ -23,6 +23,6 @@ Unused addresses dominate the time: `SendARP` blocks about 3.6 s on each one (p9
 
 **Firewall refusals for unused addresses.** Your concern makes sense, but our routed VLANs returned **0 TCP refusals** through the firewall. The tool still guards against it. For each routed range, it computes refusal-only addresses ÷ probed addresses. At or above 0.8, it flags the range and marks those hosts as suspect rather than as real devices.
 
-**SNMP gear we have:** SNMP_VENDORS_PLACEHOLDER
+**SNMP gear we have:** Ubiquiti, Fortinet and Dell. We can share specific models and MIB walks, redacted, once SNMP is in scope.
 
 Happy to rerun anything with different parameters, for example a /22, other ports, or a longer run at 500/s.
