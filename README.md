@@ -4,7 +4,7 @@
 
 It is also the test harness for the Windows host evaluation of the OpenRMM Network module RFC ([openrmm-project/openrmm#412](https://github.com/openrmm-project/openrmm/issues/412)): it measures `SendARP` sweeps, probe rates, Defender reactions, and running under a virtual service account with a restricted service SID.
 
-- **Version:** 0.1.0 (Windows evaluation results in `docs/wineval-results.md`)
+- **Version:** 0.1.0, tag [`go-v0.1.0`](https://github.com/comarcat/miautrix-networkassetscanner-go/tree/go-v0.1.0). Windows evaluation results are in [`docs/wineval-results.md`](docs/wineval-results.md)
 - **License:** GNU AGPL-3.0 (see `LICENSE`).
 - **Origin:** split from `miautrix-network-asset-scanner` (`src/Miautrix.NetworkScanner.Cli.Go`) with its full history.
 - **Stateless:** nothing is stored. Everything comes in as command-line parameters and goes out on stdout or to `--out`.
