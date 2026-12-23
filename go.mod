@@ -1,4 +1,4 @@
-module github.com/comarcat/miautrix-network-asset-scanner/src/Miautrix.NetworkScanner.Cli.Go
+module github.com/comarcat/miautrix-networkassetscanner-go
 
 go 1.27
 

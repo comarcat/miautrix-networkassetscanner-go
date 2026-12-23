@@ -1,7 +1,7 @@
 package app
 
 import (
-	"github.com/comarcat/miautrix-network-asset-scanner/src/Miautrix.NetworkScanner.Cli.Go/internal/model"
+	"github.com/comarcat/miautrix-networkassetscanner-go/internal/model"
 	"testing"
 	"time"
 )

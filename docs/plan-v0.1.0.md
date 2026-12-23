@@ -4,7 +4,7 @@
 
 ## Decisions
 
-1. Binary `mnas-go`; Go module path `github.com/comarcat/miautrix-network-asset-scanner/src/Miautrix.NetworkScanner.Cli.Go`; Go 1.27.
+1. Binary `mnas-go`; Go module path `github.com/comarcat/miautrix-networkassetscanner-go`; Go 1.27.
 2. Dependencies: standard library, `golang.org/x/sys`, `golang.org/x/time/rate`, `golang.org/x/net` (Linux ICMP only). Nothing else without the architect's approval. CLI parsing with the standard `flag` package.
 3. Windows APIs live in `*_windows.go` files; every package must also build for `linux/amd64` (`GOOS=linux go build ./...`). ARP probing and the `service` command are Windows only; on Linux they return a clear "not supported on this OS" error.
 4. Address rules follow the RFC: private ranges only, `/22` maximum per range, IPv6 never swept.

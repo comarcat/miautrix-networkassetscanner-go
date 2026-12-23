@@ -4,8 +4,8 @@ package neighbors
 
 import (
 	"context"
-	"github.com/comarcat/miautrix-network-asset-scanner/src/Miautrix.NetworkScanner.Cli.Go/internal/model"
-	"github.com/comarcat/miautrix-network-asset-scanner/src/Miautrix.NetworkScanner.Cli.Go/internal/netif"
+	"github.com/comarcat/miautrix-networkassetscanner-go/internal/model"
+	"github.com/comarcat/miautrix-networkassetscanner-go/internal/netif"
 	"net"
 	"net/netip"
 	"os"

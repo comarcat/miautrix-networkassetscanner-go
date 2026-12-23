@@ -4,8 +4,9 @@
 
 It is also the test harness for the Windows host evaluation of the OpenRMM Network module RFC ([openrmm-project/openrmm#412](https://github.com/openrmm-project/openrmm/issues/412)): it measures `SendARP` sweeps, probe rates, Defender reactions, and running under a virtual service account with a restricted service SID.
 
-- **Version:** 0.1.0 (in development)
-- **License:** GNU AGPL-3.0, for this folder only (see `LICENSE`). The rest of the repository is not covered by it.
+- **Version:** 0.1.0 (Windows evaluation results in `docs/wineval-results.md`)
+- **License:** GNU AGPL-3.0 (see `LICENSE`).
+- **Origin:** split from `miautrix-network-asset-scanner` (`src/Miautrix.NetworkScanner.Cli.Go`) with its full history.
 - **Stateless:** nothing is stored. Everything comes in as command-line parameters and goes out on stdout or to `--out`.
 - **Scope:** private ranges only (RFC 1918 and IPv6 ULA). Public, CGNAT, loopback, link-local, multicast, `0.0.0.0/8` and `169.254.169.254` are refused. Use it only on networks you are authorized to scan.
 
@@ -14,7 +15,6 @@ It is also the test harness for the Windows host evaluation of the OpenRMM Netwo
 Requires Go 1.27 or later.
 
 ```bash
-cd src/Miautrix.NetworkScanner.Cli.Go
 go build -o dist/mnas-go.exe ./cmd/mnas-go     # Windows
 GOOS=linux GOARCH=amd64 go build -o dist/mnas-go ./cmd/mnas-go
 ```
@@ -24,7 +24,6 @@ GOOS=linux GOARCH=amd64 go build -o dist/mnas-go ./cmd/mnas-go
 Must pass before any task is marked done:
 
 ```bash
-cd src/Miautrix.NetworkScanner.Cli.Go
 test -z "$(gofmt -l .)" && go vet ./... && go test ./...
 ```
 

@@ -10,7 +10,7 @@ the owner authorized. Addresses, host names, user names and MAC suffixes are red
 | Item | Value |
 |---|---|
 | Probe host | Windows Server 2025 Datacenter, build 10.0.26100, amd64, Hyper-V vSwitch NIC |
-| Tool | mnas-go 0.1.0 (Go 1.27.5, `CGO_ENABLED=0`), branch `feat/go-cli-0.1.0` |
+| Tool | mnas-go 0.1.0 (Go 1.27.5, `CGO_ENABLED=0`) |
 | Security | Microsoft Defender Antivirus: platform 4.18.26110.10, engine 1.1.26110.10, signatures 1.467.136.0, real-time protection on. No third-party EDR. |
 | VLAN A | /24, onlink (the probe host has an address in it) |
 | VLAN B, VLAN C | /24 each, routed through the default gateway (an inter-VLAN router/firewall) |

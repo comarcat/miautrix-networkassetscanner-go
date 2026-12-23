@@ -2,7 +2,7 @@ package bench
 
 import (
 	"context"
-	"github.com/comarcat/miautrix-network-asset-scanner/src/Miautrix.NetworkScanner.Cli.Go/internal/probe"
+	"github.com/comarcat/miautrix-networkassetscanner-go/internal/probe"
 	"net/netip"
 	"runtime"
 	"testing"

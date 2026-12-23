@@ -9,8 +9,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/comarcat/miautrix-network-asset-scanner/src/Miautrix.NetworkScanner.Cli.Go/internal/model"
-	"github.com/comarcat/miautrix-network-asset-scanner/src/Miautrix.NetworkScanner.Cli.Go/internal/probe"
+	"github.com/comarcat/miautrix-networkassetscanner-go/internal/model"
+	"github.com/comarcat/miautrix-networkassetscanner-go/internal/probe"
 )
 
 func TestPipelineRetriesGuardAndOrder(t *testing.T) {

@@ -9,14 +9,14 @@ import (
 	"strings"
 	"time"
 
-	"github.com/comarcat/miautrix-network-asset-scanner/src/Miautrix.NetworkScanner.Cli.Go/internal/classify"
-	"github.com/comarcat/miautrix-network-asset-scanner/src/Miautrix.NetworkScanner.Cli.Go/internal/hostinfo"
-	"github.com/comarcat/miautrix-network-asset-scanner/src/Miautrix.NetworkScanner.Cli.Go/internal/model"
-	"github.com/comarcat/miautrix-network-asset-scanner/src/Miautrix.NetworkScanner.Cli.Go/internal/neighbors"
-	"github.com/comarcat/miautrix-network-asset-scanner/src/Miautrix.NetworkScanner.Cli.Go/internal/netif"
-	"github.com/comarcat/miautrix-network-asset-scanner/src/Miautrix.NetworkScanner.Cli.Go/internal/pipeline"
-	"github.com/comarcat/miautrix-network-asset-scanner/src/Miautrix.NetworkScanner.Cli.Go/internal/targets"
-	"github.com/comarcat/miautrix-network-asset-scanner/src/Miautrix.NetworkScanner.Cli.Go/internal/version"
+	"github.com/comarcat/miautrix-networkassetscanner-go/internal/classify"
+	"github.com/comarcat/miautrix-networkassetscanner-go/internal/hostinfo"
+	"github.com/comarcat/miautrix-networkassetscanner-go/internal/model"
+	"github.com/comarcat/miautrix-networkassetscanner-go/internal/neighbors"
+	"github.com/comarcat/miautrix-networkassetscanner-go/internal/netif"
+	"github.com/comarcat/miautrix-networkassetscanner-go/internal/pipeline"
+	"github.com/comarcat/miautrix-networkassetscanner-go/internal/targets"
+	"github.com/comarcat/miautrix-networkassetscanner-go/internal/version"
 )
 
 type UsageError struct{ Err error }

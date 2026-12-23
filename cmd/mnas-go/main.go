@@ -12,12 +12,12 @@ import (
 	"runtime"
 	"strings"
 
-	"github.com/comarcat/miautrix-network-asset-scanner/src/Miautrix.NetworkScanner.Cli.Go/internal/app"
-	"github.com/comarcat/miautrix-network-asset-scanner/src/Miautrix.NetworkScanner.Cli.Go/internal/exitcode"
-	"github.com/comarcat/miautrix-network-asset-scanner/src/Miautrix.NetworkScanner.Cli.Go/internal/model"
-	"github.com/comarcat/miautrix-network-asset-scanner/src/Miautrix.NetworkScanner.Cli.Go/internal/output"
-	"github.com/comarcat/miautrix-network-asset-scanner/src/Miautrix.NetworkScanner.Cli.Go/internal/version"
-	"github.com/comarcat/miautrix-network-asset-scanner/src/Miautrix.NetworkScanner.Cli.Go/internal/winsvc"
+	"github.com/comarcat/miautrix-networkassetscanner-go/internal/app"
+	"github.com/comarcat/miautrix-networkassetscanner-go/internal/exitcode"
+	"github.com/comarcat/miautrix-networkassetscanner-go/internal/model"
+	"github.com/comarcat/miautrix-networkassetscanner-go/internal/output"
+	"github.com/comarcat/miautrix-networkassetscanner-go/internal/version"
+	"github.com/comarcat/miautrix-networkassetscanner-go/internal/winsvc"
 )
 
 func main() {
