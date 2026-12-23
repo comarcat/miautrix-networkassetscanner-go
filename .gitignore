@@ -1,0 +1,6 @@
+/dist/
+/out/
+*.exe
+*.test
+*.out
+coverage.*

@@ -1,0 +1,8 @@
+Registry,Assignment,Organization Name,Organization Address
+MA-L,005056,"VMware, Inc.",Fixture address 1
+MA-L,00155D,Microsoft Corporation,Fixture address 2
+MA-L,00000C,"Cisco Systems, Inc",Fixture address 3
+MA-L,3C2AF4,Brother Industries LTD.,Fixture address 4
+MA-L,0011322,Synology Incorporated,Fixture address 5 malformed assignment row
+MA-L,001132,Synology Incorporated,Fixture address 6
+MA-L,F09FC2,Ubiquiti Inc,Fixture address 7
