@@ -29,6 +29,9 @@ func Run(_ context.Context, args []string, out, errw io.Writer, invoke func(cont
 	waitInvalid := false
 	for i := 1; i < len(args); i++ {
 		if i+1 >= len(args) {
+			if args[i] == "--wait" {
+				waitInvalid = true
+			}
 			break
 		}
 		v := args[i+1]
@@ -144,42 +147,54 @@ func install(name, dir, args string) (err error) {
 	}
 	defer s.Close()
 	ok := false
+	rolledBack := false
+	rollback := func() {
+		if rolledBack {
+			return
+		}
+		rolledBack = true
+		_ = s.Delete()
+		if exeCreated {
+			_ = os.Remove(exe)
+		}
+	}
 	defer func() {
 		if !ok {
-			_ = s.Delete()
-			if exeCreated {
-				_ = os.Remove(exe)
-			}
+			rollback()
 		}
 	}()
-	c, e := s.Config()
-	if e != nil {
-		return e
+	steps := []func() error{
+		func() error {
+			c, ce := s.Config()
+			if ce != nil {
+				return ce
+			}
+			c.SidType = RestrictedSIDType
+			return s.UpdateConfig(c)
+		},
+		func() error {
+			k, _, ke := registry.CreateKey(registry.LOCAL_MACHINE, `SYSTEM\CurrentControlSet\Services\`+name+`\Parameters`, registry.SET_VALUE)
+			if ke != nil {
+				return ke
+			}
+			defer k.Close()
+			if ke = k.SetStringValue("Args", args); ke != nil {
+				return ke
+			}
+			return k.SetStringValue("OutDir", dir)
+		},
+		func() error { // Restricted service tokens need Modify granted directly to the service SID for output writes.
+			return grantModify(dir, `NT SERVICE\`+name)
+		},
 	}
-	c.SidType = RestrictedSIDType
-	if e = s.UpdateConfig(c); e != nil {
-		return e
-	}
-	k, _, e := registry.CreateKey(registry.LOCAL_MACHINE, `SYSTEM\CurrentControlSet\Services\`+name+`\Parameters`, registry.SET_VALUE)
-	if e != nil {
-		return e
-	}
-	defer k.Close()
-	if e = k.SetStringValue("Args", args); e != nil {
-		return e
-	}
-	if e = k.SetStringValue("OutDir", dir); e != nil {
-		return e
-	}
-	// Restricted service tokens need Modify granted directly to the service SID for output writes.
-	if err = grantModify(dir, `NT SERVICE\`+name); err != nil {
+	if err = runInstallSteps(steps, rollback); err != nil {
 		return err
 	}
 	ok = true
 	return nil
 }
 func copyFile(src, dst string) error {
-	if sameFilePath(src, dst) {
+	if !copyNeeded(src, dst) {
 		return nil
 	}
 	a, e := os.Open(src)
@@ -215,11 +230,6 @@ func copyFile(src, dst string) error {
 	return fmt.Errorf("cannot replace %s (it may be locked by another running service), and its size/SHA-256 differs from the new executable: %w", dst, e)
 }
 
-func sameFilePath(a, b string) bool {
-	aa, e1 := filepath.Abs(a)
-	bb, e2 := filepath.Abs(b)
-	return e1 == nil && e2 == nil && strings.EqualFold(filepath.Clean(aa), filepath.Clean(bb))
-}
 func fileDigest(path string) (string, int64, error) {
 	f, e := os.Open(path)
 	if e != nil {
@@ -428,16 +438,13 @@ func status(name, format string, out, errw io.Writer) int {
 		fmt.Fprintln(errw, e)
 		return 1
 	}
-	params := map[string]string{}
+	argsParam, outDir := "", ""
 	if k, ke := registry.OpenKey(registry.LOCAL_MACHINE, `SYSTEM\CurrentControlSet\Services\`+name+`\Parameters`, registry.QUERY_VALUE); ke == nil {
-		for _, key := range []string{"Args", "OutDir"} {
-			if value, _, ve := k.GetStringValue(key); ve == nil {
-				params[key] = value
-			}
-		}
+		argsParam, _, _ = k.GetStringValue("Args")
+		outDir, _, _ = k.GetStringValue("OutDir")
 		k.Close()
 	}
-	doc := StatusDocument{State: stateName(uint32(st.State)), Account: c.ServiceStartName, SIDType: sidTypeName(c.SidType), BinaryPath: c.BinaryPathName, Args: params["Args"], OutDir: params["OutDir"]}
+	doc := StatusDocument{State: stateName(uint32(st.State)), Account: c.ServiceStartName, SIDType: sidTypeName(c.SidType), BinaryPath: c.BinaryPathName, Args: argsParam, OutDir: outDir}
 	textFormat := format
 	if textFormat == "text" {
 		textFormat = "text"
@@ -500,7 +507,7 @@ func uninstall(name string) error {
 		cfg, ce := candidate.Config()
 		_ = candidate.Close()
 		programFiles, _ := programFilesPath()
-		if ce == nil && sameFilePath(strings.Trim(cfg.BinaryPathName, `"`), filepath.Join(programFiles, "mnas-go", "mnas-go.exe")) {
+		if ce == nil && sameFilePath(serviceExePath(cfg.BinaryPathName), filepath.Join(programFiles, "mnas-go", "mnas-go.exe")) {
 			used = true
 			break
 		}
@@ -510,6 +517,19 @@ func uninstall(name string) error {
 		_ = os.Remove(filepath.Join(programFiles, "mnas-go", "mnas-go.exe"))
 	}
 	return nil
+}
+
+func serviceExePath(binary string) string {
+	binary = strings.TrimSpace(binary)
+	if binary == "" {
+		return ""
+	}
+	if strings.HasPrefix(binary, `"`) {
+		if end := strings.Index(binary[1:], `"`); end >= 0 {
+			return binary[1 : end+1]
+		}
+	}
+	return strings.Fields(binary)[0]
 }
 
 func readLastResult(name string) (LastResult, error) {

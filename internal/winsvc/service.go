@@ -6,6 +6,7 @@ import (
 	"encoding/xml"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"strings"
 )
 
@@ -28,12 +29,13 @@ func DecodeLastResult(s string) (LastResult, error) {
 }
 
 type StatusDocument struct {
-	State      string `json:"state" xml:"state,attr"`
-	Account    string `json:"account" xml:"account,attr"`
-	SIDType    string `json:"sidType" xml:"sidType,attr"`
-	BinaryPath string `json:"binaryPath" xml:"binaryPath,attr"`
-	Args       string `json:"args" xml:"args,attr"`
-	OutDir     string `json:"outDir" xml:"outDir,attr"`
+	XMLName    xml.Name `json:"-" xml:"service"`
+	State      string   `json:"state" xml:"state,attr"`
+	Account    string   `json:"account" xml:"account,attr"`
+	SIDType    string   `json:"sidType" xml:"sidType,attr"`
+	BinaryPath string   `json:"binaryPath" xml:"binaryPath,attr"`
+	Args       string   `json:"args" xml:"args,attr"`
+	OutDir     string   `json:"outDir" xml:"outDir,attr"`
 }
 
 func RenderStatus(doc StatusDocument, format string) (string, error) {
@@ -84,11 +86,26 @@ func validServiceName(name string) bool {
 		return false
 	}
 	for _, r := range name {
-		if !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || strings.ContainsRune("-_ .", r) && r != ' ') {
+		if !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '-' || r == '_' || r == '.') {
 			return false
 		}
 	}
 	return true
+}
+func sameFilePath(a, b string) bool {
+	aa, e1 := filepath.Abs(a)
+	bb, e2 := filepath.Abs(b)
+	return e1 == nil && e2 == nil && strings.EqualFold(filepath.Clean(aa), filepath.Clean(bb))
+}
+func copyNeeded(src, dst string) bool { return !sameFilePath(src, dst) }
+func runInstallSteps(steps []func() error, rollback func()) error {
+	for _, step := range steps {
+		if e := step(); e != nil {
+			rollback()
+			return e
+		}
+	}
+	return nil
 }
 
 func ValidateArgs(args string) error {
