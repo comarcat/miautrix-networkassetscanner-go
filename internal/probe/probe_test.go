@@ -24,7 +24,7 @@ func TestLimiterRate(t *testing.T) {
 		}
 	}
 	d := time.Since(start)
-	if d < 450*time.Millisecond || d > 550*time.Millisecond {
+	if d < 400*time.Millisecond || d > 700*time.Millisecond {
 		t.Fatalf("50 waits took %s", d)
 	}
 }

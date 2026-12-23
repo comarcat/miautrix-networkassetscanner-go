@@ -6,6 +6,7 @@ import (
 	"net"
 	"net/netip"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -50,7 +51,8 @@ func DNS(ctx context.Context, ip netip.Addr, timeout time.Duration) (string, err
 	defer cancel()
 	names, err := net.DefaultResolver.LookupAddr(c, ip.String())
 	if err != nil {
-		if de, ok := err.(*net.DNSError); ok && de.IsNotFound {
+		var de *net.DNSError
+		if errors.As(err, &de) && de.IsNotFound {
 			return "", nil
 		}
 		return "", err
@@ -61,8 +63,5 @@ func DNS(ctx context.Context, ip netip.Addr, timeout time.Duration) (string, err
 	return stringsTrimDot(names[0]), nil
 }
 func stringsTrimDot(s string) string {
-	for len(s) > 0 && s[len(s)-1] == '.' {
-		s = s[:len(s)-1]
-	}
-	return s
+	return strings.TrimSuffix(s, ".")
 }

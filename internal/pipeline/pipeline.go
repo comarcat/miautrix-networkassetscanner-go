@@ -2,10 +2,12 @@ package pipeline
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/netip"
 	"sort"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/comarcat/miautrix-network-asset-scanner/src/Miautrix.NetworkScanner.Cli.Go/internal/model"
@@ -40,9 +42,22 @@ type RangeResult struct {
 	Duration        time.Duration
 	Errors          []model.Error
 }
-type limiter struct{ l *rate.Limiter }
+type limiter struct {
+	l      *rate.Limiter
+	arpSem chan struct{}
+}
 
 func (l limiter) Wait(ctx context.Context) error { return l.l.Wait(ctx) }
+
+// AcquireARP caps calls that may outlive their host timeout because SendARP is not cancellable.
+func (l limiter) AcquireARP(ctx context.Context) (func(), error) {
+	select {
+	case l.arpSem <- struct{}{}:
+		return func() { <-l.arpSem }, nil
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+}
 
 func Run(ctx context.Context, cfg Config) ([]RangeResult, []model.Error, error) {
 	if cfg.Rate <= 0 || cfg.Concurrency <= 0 || cfg.Timeout <= 0 || cfg.Retries < 0 || cfg.RefusalThreshold < 0 || cfg.RefusalThreshold > 1 {
@@ -51,34 +66,38 @@ func Run(ctx context.Context, cfg Config) ([]RangeResult, []model.Error, error) 
 	if cfg.Clock == nil {
 		cfg.Clock = time.Now
 	}
+	d := probe.Defaults()
 	if cfg.Probes.ARP == nil {
-		cfg.Probes = probe.Defaults()
+		cfg.Probes.ARP = d.ARP
 	}
-	lim := limiter{rate.NewLimiter(rate.Limit(cfg.Rate), 1)}
+	if cfg.Probes.ICMP == nil {
+		cfg.Probes.ICMP = d.ICMP
+	}
+	if cfg.Probes.TCP == nil {
+		cfg.Probes.TCP = d.TCP
+	}
+	if cfg.Probes.DNS == nil {
+		cfg.Probes.DNS = d.DNS
+	}
+	lim := limiter{l: rate.NewLimiter(rate.Limit(cfg.Rate), 1), arpSem: make(chan struct{}, cfg.Concurrency)}
 	sem := make(chan struct{}, cfg.Concurrency)
 	out := make([]RangeResult, len(cfg.Ranges))
-	var globalMu sync.Mutex
+	var gm sync.Mutex
 	var global []model.Error
 	var arpOnce, icmpOnce sync.Once
-	for i, in := range cfg.Ranges {
-		out[i].Input = in
-	}
+	var arpDisabled, icmpDisabled atomic.Bool
 	var ranges sync.WaitGroup
-	for i := range cfg.Ranges {
+	for i, in := range cfg.Ranges {
 		ranges.Add(1)
-		go func(i int) {
+		go func(i int, in RangeInput) {
 			defer ranges.Done()
-			in := cfg.Ranges[i]
 			start := cfg.Clock()
 			rr := RangeResult{Input: in}
-			var hosts []*probe.HostState
-			var mu sync.Mutex
+			hosts := make([]*probe.HostState, 0, len(in.Addrs))
+			var hm sync.Mutex
 			var wg sync.WaitGroup
 		addresses:
 			for _, ip := range in.Addrs {
-				if ctx.Err() != nil {
-					break
-				}
 				select {
 				case sem <- struct{}{}:
 				case <-ctx.Done():
@@ -95,45 +114,37 @@ func Run(ctx context.Context, cfg Config) ([]RangeResult, []model.Error, error) 
 								h.AddError("pipeline", fmt.Sprint(v))
 							}
 						}()
-						runHost(ctx, cfg, in, lim, h, &globalMu, &global, &arpOnce, &icmpOnce)
+						runHost(ctx, cfg, in, lim, h, &gm, &global, &arpOnce, &icmpOnce, &arpDisabled, &icmpDisabled)
 					}()
 					h.SnapshotSort()
-					mu.Lock()
+					hm.Lock()
 					hosts = append(hosts, h)
-					mu.Unlock()
+					hm.Unlock()
 				}(ip)
 			}
 			wg.Wait()
-			sort.Slice(hosts, func(a, b int) bool { return hosts[a].IP.Less(hosts[b].IP) })
-			aliveHosts := make([]*probe.HostState, 0, len(hosts))
+			sort.Slice(hosts, func(i, j int) bool { return hosts[i].IP.Less(hosts[j].IP) })
+			alive := make([]*probe.HostState, 0, len(hosts))
+			refused := 0
 			for _, h := range hosts {
 				if h.Alive() {
-					aliveHosts = append(aliveHosts, h)
+					alive = append(alive, h)
+				} else {
+					rr.Unanswered = append(rr.Unanswered, h.IP)
 				}
 				rr.Errors = append(rr.Errors, h.Errors...)
-			}
-			rr.Hosts = aliveHosts
-			refusedOnly := 0
-			aliveIPs := map[netip.Addr]bool{}
-			for _, h := range aliveHosts {
-				if h.Alive() {
-					aliveIPs[h.IP] = true
-				}
 				if h.OnlyRefusals() {
-					refusedOnly++
+					refused++
 				}
 			}
-			for _, ip := range in.Addrs {
-				if !aliveIPs[ip] {
-					rr.Unanswered = append(rr.Unanswered, ip)
-				}
+			rr.Hosts = alive
+			sort.Slice(rr.Unanswered, func(i, j int) bool { return rr.Unanswered[i].Less(rr.Unanswered[j]) })
+			if len(hosts) > 0 {
+				rr.RefusalRatio = float64(refused) / float64(len(hosts))
 			}
-			if len(in.Addrs) > 0 {
-				rr.RefusalRatio = float64(refusedOnly) / float64(len(in.Addrs))
-			}
-			if in.Reach == model.ReachRouted && rr.RefusalRatio >= cfg.RefusalThreshold {
+			if in.Reach == model.ReachRouted && refused > 0 && rr.RefusalRatio >= cfg.RefusalThreshold {
 				rr.SuspectRefusals = true
-				for _, h := range aliveHosts {
+				for _, h := range alive {
 					if h.OnlyRefusals() {
 						h.Suspect = true
 					}
@@ -141,12 +152,13 @@ func Run(ctx context.Context, cfg Config) ([]RangeResult, []model.Error, error) 
 			}
 			rr.Duration = cfg.Clock().Sub(start)
 			out[i] = rr
-		}(i)
+		}(i, in)
 	}
 	ranges.Wait()
 	return out, global, nil
 }
-func runHost(ctx context.Context, c Config, in RangeInput, l probe.Limiter, h *probe.HostState, gm *sync.Mutex, global *[]model.Error, arpOnce, icmpOnce *sync.Once) {
+
+func runHost(ctx context.Context, c Config, in RangeInput, l probe.Limiter, h *probe.HostState, gm *sync.Mutex, global *[]model.Error, arpOnce, icmpOnce *sync.Once, arpDisabled, icmpDisabled *atomic.Bool) {
 	enabled := func(m string) bool {
 		for _, x := range c.Methods {
 			if x == m {
@@ -155,10 +167,11 @@ func runHost(ctx context.Context, c Config, in RangeInput, l probe.Limiter, h *p
 		}
 		return false
 	}
-	if enabled(model.MethodARP) && in.Reach == model.ReachOnlink {
+	if enabled(model.MethodARP) && in.Reach == model.ReachOnlink && !arpDisabled.Load() {
 		for a := 0; a <= c.Retries; a++ {
 			s, e := c.Probes.ARP(ctx, h.IP, c.Timeout, l)
-			if errorsNotSupported(e) {
+			if errors.Is(e, probe.ErrNotSupported) {
+				arpDisabled.Store(true)
 				arpOnce.Do(func() {
 					gm.Lock()
 					*global = append(*global, model.Error{Scope: model.ScopeGlobal, Method: model.MethodARP, Message: e.Error()})
@@ -171,6 +184,7 @@ func runHost(ctx context.Context, c Config, in RangeInput, l probe.Limiter, h *p
 					return
 				}
 				h.AddError(model.MethodARP, e.Error())
+				break
 			}
 			if s != "" {
 				h.SetMAC(s)
@@ -181,18 +195,19 @@ func runHost(ctx context.Context, c Config, in RangeInput, l probe.Limiter, h *p
 			}
 		}
 	}
-	if enabled(model.MethodICMP) {
+	if enabled(model.MethodICMP) && !icmpDisabled.Load() {
 		for a := 0; a <= c.Retries; a++ {
 			d, ok, e := c.Probes.ICMP(ctx, h.IP, c.Timeout, l)
+			if errors.Is(e, probe.ErrNotSupported) {
+				icmpDisabled.Store(true)
+				icmpOnce.Do(func() {
+					gm.Lock()
+					*global = append(*global, model.Error{Scope: model.ScopeGlobal, Method: model.MethodICMP, Message: e.Error()})
+					gm.Unlock()
+				})
+				break
+			}
 			if e != nil {
-				if errorsNotSupported(e) {
-					icmpOnce.Do(func() {
-						gm.Lock()
-						*global = append(*global, model.Error{Scope: model.ScopeGlobal, Method: model.MethodICMP, Message: e.Error()})
-						gm.Unlock()
-					})
-					break
-				}
 				if ctx.Err() != nil {
 					return
 				}
@@ -235,15 +250,4 @@ func runHost(ctx context.Context, c Config, in RangeInput, l probe.Limiter, h *p
 			h.SetHostname(name)
 		}
 	}
-}
-func errorsNotSupported(e error) bool {
-	return e != nil && (e == probe.ErrNotSupported || stringsContains(e.Error(), probe.ErrNotSupported.Error()))
-}
-func stringsContains(s, sub string) bool {
-	for i := 0; i+len(sub) <= len(s); i++ {
-		if s[i:i+len(sub)] == sub {
-			return true
-		}
-	}
-	return false
 }

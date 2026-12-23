@@ -8,6 +8,8 @@ import (
 	"fmt"
 	"net"
 	"net/netip"
+	"strings"
+	"syscall"
 	"time"
 
 	"golang.org/x/net/icmp"
@@ -15,19 +17,10 @@ import (
 )
 
 func isRefused(err error) bool {
-	return errors.Is(err, errors.New("connection refused")) || (err != nil && (contains(err.Error(), "connection refused") || contains(err.Error(), "actively refused")))
+	return errors.Is(err, syscall.ECONNREFUSED) || (err != nil && strings.Contains(strings.ToLower(err.Error()), "actively refused"))
 }
 func ARP(context.Context, netip.Addr, time.Duration, Limiter) (string, error) {
 	return "", ErrNotSupported
-}
-func contains(s, sub string) bool { return len(s) >= len(sub) && (s == sub || find(s, sub)) }
-func find(s, sub string) bool {
-	for i := 0; i+len(sub) <= len(s); i++ {
-		if s[i:i+len(sub)] == sub {
-			return true
-		}
-	}
-	return false
 }
 func icmpEcho(ctx context.Context, ip netip.Addr, timeout time.Duration) (time.Duration, bool, error) {
 	conn, err := icmp.ListenPacket("udp4", "0.0.0.0")
@@ -35,7 +28,11 @@ func icmpEcho(ctx context.Context, ip netip.Addr, timeout time.Duration) (time.D
 		return 0, false, fmt.Errorf("unprivileged ICMP unavailable (check net.ipv4.ping_group_range): %w", ErrNotSupported)
 	}
 	defer conn.Close()
-	_ = conn.SetDeadline(time.Now().Add(timeout))
+	deadline := time.Now().Add(timeout)
+	if ctxDeadline, ok := ctx.Deadline(); ok && ctxDeadline.Before(deadline) {
+		deadline = ctxDeadline
+	}
+	_ = conn.SetDeadline(deadline)
 	start := time.Now()
 	msg := icmp.Message{Type: ipv4.ICMPTypeEcho, Code: 0, Body: &icmp.Echo{ID: 1, Seq: 1, Data: []byte("mnas")}}
 	b, _ := msg.Marshal(nil)
@@ -43,19 +40,26 @@ func icmpEcho(ctx context.Context, ip netip.Addr, timeout time.Duration) (time.D
 		return 0, false, err
 	}
 	buf := make([]byte, 1500)
-	n, peer, err := conn.ReadFrom(buf)
-	if err != nil {
-		if ctx.Err() != nil {
-			return 0, false, ctx.Err()
+	for {
+		n, peer, readErr := conn.ReadFrom(buf)
+		if readErr != nil {
+			if ctx.Err() != nil {
+				return 0, false, ctx.Err()
+			}
+			return 0, false, nil
 		}
-		return 0, false, nil
-	}
-	if peer.String() != ip.String() {
-		return 0, false, nil
-	}
-	reply, err := icmp.ParseMessage(1, buf[:n])
-	if err == nil && reply.Type == ipv4.ICMPTypeEchoReply {
+		udpPeer, ok := peer.(*net.UDPAddr)
+		if !ok || !udpPeer.IP.Equal(ip.AsSlice()) {
+			continue
+		}
+		reply, parseErr := icmp.ParseMessage(1, buf[:n])
+		if parseErr != nil || reply.Type != ipv4.ICMPTypeEchoReply {
+			continue
+		}
+		echo, ok := reply.Body.(*icmp.Echo)
+		if !ok || echo.ID != 1 || echo.Seq != 1 {
+			continue
+		}
 		return time.Since(start), true, nil
 	}
-	return 0, false, nil
 }
