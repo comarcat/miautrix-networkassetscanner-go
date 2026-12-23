@@ -6,6 +6,8 @@ import (
 	"encoding/xml"
 	"fmt"
 	"io"
+	"math"
+	"net/netip"
 	"sort"
 	"strconv"
 	"strings"
@@ -34,19 +36,19 @@ type docJSON struct {
 	Tool        string   `json:"tool"`
 	Version     string   `json:"version"`
 	Command     string   `json:"command"`
-	StartedAt   string   `json:"startedAt"`
-	CompletedAt string   `json:"completedAt"`
+	StartedAt   *string  `json:"startedAt,omitempty"`
+	CompletedAt *string  `json:"completedAt,omitempty"`
 	DurationMs  int64    `json:"durationMs"`
 	Host        hostJSON `json:"host"`
 }
 type optsJSON struct {
 	Methods          []string `json:"methods,omitempty"`
 	Ports            []int    `json:"ports,omitempty"`
-	Rate             int      `json:"rate,omitempty"`
-	Concurrency      int      `json:"concurrency,omitempty"`
-	TimeoutMs        int64    `json:"timeoutMs,omitempty"`
-	Retries          int      `json:"retries,omitempty"`
-	RefusalThreshold float64  `json:"refusalThreshold,omitempty"`
+	Rate             int      `json:"rate"`
+	Concurrency      int      `json:"concurrency"`
+	TimeoutMs        int64    `json:"timeoutMs"`
+	Retries          int      `json:"retries"`
+	RefusalThreshold float64  `json:"refusalThreshold"`
 	Redacted         bool     `json:"redacted"`
 }
 type errJSON struct {
@@ -80,15 +82,15 @@ type rangeJSON struct {
 	RefusalRatio    float64          `json:"refusalRatio"`
 	SuspectRefusals bool             `json:"suspectRefusals"`
 	DurationMs      int64            `json:"durationMs"`
-	Hosts           []hostResultJSON `json:"hosts"`
-	Errors          []errJSON        `json:"errors"`
+	Hosts           []hostResultJSON `json:"hosts,omitempty"`
+	Errors          []errJSON        `json:"errors,omitempty"`
 }
 type scanJSON struct {
 	docJSON
 	Options  optsJSON    `json:"options"`
 	Excluded []string    `json:"excluded,omitempty"`
-	Ranges   []rangeJSON `json:"ranges"`
-	Errors   []errJSON   `json:"errors"`
+	Ranges   []rangeJSON `json:"ranges,omitempty"`
+	Errors   []errJSON   `json:"errors,omitempty"`
 }
 type ifaceJSON struct {
 	Name     string              `json:"name"`
@@ -103,7 +105,7 @@ type ifaceJSON struct {
 }
 type interfacesJSON struct {
 	docJSON
-	Interfaces []ifaceJSON `json:"interfaces"`
+	Interfaces []ifaceJSON `json:"interfaces,omitempty"`
 }
 type neighborJSON struct {
 	IP             string              `json:"ip"`
@@ -115,16 +117,16 @@ type neighborJSON struct {
 }
 type neighborsJSON struct {
 	docJSON
-	Neighbors []neighborJSON `json:"neighbors"`
+	Neighbors []neighborJSON `json:"neighbors,omitempty"`
 }
 type benchOptsJSON struct {
 	ConcurrencyLevels []int    `json:"concurrencyLevels,omitempty"`
-	Repeat            int      `json:"repeat,omitempty"`
+	Repeat            int      `json:"repeat"`
 	Methods           []string `json:"methods,omitempty"`
 	Rates             []int    `json:"rates,omitempty"`
 	Ports             []int    `json:"ports,omitempty"`
-	TimeoutMs         int64    `json:"timeoutMs,omitempty"`
-	Events            bool     `json:"events,omitempty"`
+	TimeoutMs         int64    `json:"timeoutMs"`
+	Events            bool     `json:"events"`
 	Redacted          bool     `json:"redacted"`
 }
 type arpRunJSON struct {
@@ -144,7 +146,7 @@ type arpJSON struct {
 	Addresses int             `json:"addresses"`
 	Baseline  int             `json:"baseline"`
 	Options   benchOptsJSON   `json:"options"`
-	Runs      []arpRunJSON    `json:"runs"`
+	Runs      []arpRunJSON    `json:"runs,omitempty"`
 }
 type securityJSON struct {
 	DefenderVersion  string `json:"defenderVersion,omitempty"`
@@ -165,12 +167,12 @@ type rateRunJSON struct {
 	Events     int     `json:"events"`
 }
 type eventJSON struct {
-	Run      int    `json:"run"`
-	Time     string `json:"time"`
-	ID       int    `json:"id"`
-	Level    string `json:"level"`
-	Provider string `json:"provider,omitempty"`
-	Message  string `json:"message,omitempty"`
+	Run      int     `json:"run"`
+	Time     *string `json:"time,omitempty"`
+	ID       int     `json:"id"`
+	Level    string  `json:"level"`
+	Provider string  `json:"provider,omitempty"`
+	Message  string  `json:"message,omitempty"`
 }
 type rateJSON struct {
 	docJSON
@@ -179,12 +181,19 @@ type rateJSON struct {
 	Addresses int             `json:"addresses"`
 	Options   benchOptsJSON   `json:"options"`
 	Security  *securityJSON   `json:"security,omitempty"`
-	Runs      []rateRunJSON   `json:"runs"`
-	Events    []eventJSON     `json:"events"`
+	Runs      []rateRunJSON   `json:"runs,omitempty"`
+	Events    []eventJSON     `json:"events,omitempty"`
 }
 
 func base(d model.Document, h model.Host) docJSON {
-	return docJSON{d.Tool, d.Version, d.Command, stamp(d.StartedAt), stamp(d.CompletedAt), d.DurationMs, hostJSON{h.OS, h.OSVersion, h.Arch, h.User, h.Elevated, h.RestrictedSid, h.Service}}
+	return docJSON{d.Tool, d.Version, d.Command, stampPtr(d.StartedAt), stampPtr(d.CompletedAt), d.DurationMs, hostJSON{h.OS, h.OSVersion, h.Arch, h.User, h.Elevated, h.RestrictedSid, h.Service}}
+}
+func stampPtr(t time.Time) *string {
+	if t.IsZero() {
+		return nil
+	}
+	v := stamp(t)
+	return &v
 }
 func stamp(t time.Time) string {
 	if t.IsZero() {
@@ -198,11 +207,19 @@ func intp(v int) *int {
 	}
 	return &v
 }
-func floatp(v float64) *float64 {
-	if v == 0 {
+func floatp(v float64, measured bool) *float64 {
+	if !measured {
 		return nil
 	}
 	return &v
+}
+func hasString(xs []string, want string) bool {
+	for _, x := range xs {
+		if x == want {
+			return true
+		}
+	}
+	return false
 }
 func options(o model.Options) optsJSON {
 	o.RefusalThreshold = round(o.RefusalThreshold, 2)
@@ -221,17 +238,20 @@ func errorsView(es []model.Error) []errJSON {
 func scanView(d model.ScanReport) any {
 	v := scanJSON{docJSON: base(d.Document, d.Host), Options: options(d.Options), Excluded: d.Excluded, Errors: errorsView(d.Errors)}
 	for _, r := range d.Ranges {
+		hosts := append([]model.HostResult(nil), r.Hosts...)
+		sort.Slice(hosts, func(i, j int) bool {
+			a, ea := netip.ParseAddr(hosts[i].IP)
+			b, eb := netip.ParseAddr(hosts[j].IP)
+			if ea == nil && eb == nil {
+				return a.Compare(b) < 0
+			}
+			return hosts[i].IP < hosts[j].IP
+		})
 		q := rangeJSON{r.Target, r.Interface, intp(r.InterfaceIndex), r.Reach, r.Addresses, r.Alive, round(r.RefusalRatio, 2), r.SuspectRefusals, r.DurationMs, []hostResultJSON{}, errorsView(r.Errors)}
-		for _, h := range r.Hosts {
-			q.Hosts = append(q.Hosts, hostResultJSON{h.IP, h.Alive, h.Methods, h.MAC, h.MACPrivate, h.Vendor, h.Hostname, h.Type, intp(h.Confidence), floatp(round(h.RTTMs, 1)), h.OpenPorts, h.RefusedPorts, h.Suspect})
+		for _, h := range hosts {
+			q.Hosts = append(q.Hosts, hostResultJSON{h.IP, h.Alive, h.Methods, h.MAC, h.MACPrivate, h.Vendor, h.Hostname, h.Type, intp(h.Confidence), floatp(round(h.RTTMs, 1), h.RTTMs != 0 || hasString(h.Methods, "icmp")), h.OpenPorts, h.RefusedPorts, h.Suspect})
 		}
 		v.Ranges = append(v.Ranges, q)
-	}
-	if v.Ranges == nil {
-		v.Ranges = []rangeJSON{}
-	}
-	if v.Errors == nil {
-		v.Errors = []errJSON{}
 	}
 	return v
 }
@@ -240,9 +260,6 @@ func interfacesView(d model.InterfacesReport) any {
 	for _, x := range d.Interfaces {
 		v.Interfaces = append(v.Interfaces, ifaceJSON{x.Name, x.Index, x.MAC, x.Type, x.Up, x.IPv4, x.IPv6, x.Gateways, intp(x.MTU)})
 	}
-	if v.Interfaces == nil {
-		v.Interfaces = []ifaceJSON{}
-	}
 	return v
 }
 func neighborsView(d model.NeighborsReport) any {
@@ -250,18 +267,12 @@ func neighborsView(d model.NeighborsReport) any {
 	for _, x := range d.Neighbors {
 		v.Neighbors = append(v.Neighbors, neighborJSON{x.IP, x.MAC, x.Interface, intp(x.InterfaceIndex), x.State, x.Vendor})
 	}
-	if v.Neighbors == nil {
-		v.Neighbors = []neighborJSON{}
-	}
 	return v
 }
 func arpView(d model.BenchArpReport) any {
 	v := arpJSON{docJSON: base(d.Document, d.Host), Kind: d.Kind, Target: d.Target, Addresses: d.Addresses, Baseline: d.Baseline, Options: boptions(d.Options)}
 	for _, x := range d.Runs {
 		v.Runs = append(v.Runs, arpRunJSON{x.Concurrency, x.Repeat, x.DurationMs, x.Found, x.MissedBaseline, x.Timeouts, round(x.AvgCallMs, 1), round(x.P95CallMs, 1)})
-	}
-	if v.Runs == nil {
-		v.Runs = []arpRunJSON{}
 	}
 	return v
 }
@@ -275,13 +286,7 @@ func rateView(d model.BenchRateReport) any {
 		v.Runs = append(v.Runs, rateRunJSON{x.Method, x.Rate, x.Ports, x.Sent, x.Answered, x.Open, x.Refused, x.DurationMs, round(x.ActualRate, 1), x.Events})
 	}
 	for _, x := range d.Events {
-		v.Events = append(v.Events, eventJSON{x.Run, stamp(x.Time), x.ID, x.Level, x.Provider, x.Message})
-	}
-	if v.Runs == nil {
-		v.Runs = []rateRunJSON{}
-	}
-	if v.Events == nil {
-		v.Events = []eventJSON{}
+		v.Events = append(v.Events, eventJSON{x.Run, stampPtr(x.Time), x.ID, x.Level, x.Provider, x.Message})
 	}
 	return v
 }
@@ -290,14 +295,13 @@ func round(v float64, n int) float64 {
 	for i := 0; i < n; i++ {
 		p *= 10
 	}
-	return float64(int(v*p+0.5)) / p
+	return math.Round(v*p) / p
 }
 func WriteVersion(w io.Writer, f string, v model.VersionReport) error {
 	if f == "json" {
 		return jsonWrite(w, versionJSON{v.Tool, v.Version, v.OS, v.Arch, v.Go})
 	}
 	if f == "xml" {
-		b := []byte(fmt.Sprintf("<version tool=%q version=%q os=%q arch=%q go=%q/>\n", v.Tool, v.Version, v.OS, v.Arch, v.Go)) // retained legacy escaping and byte order
 		var out bytes.Buffer
 		out.WriteString("<version tool=\"")
 		xml.EscapeText(&out, []byte(v.Tool))
@@ -310,7 +314,6 @@ func WriteVersion(w io.Writer, f string, v model.VersionReport) error {
 		out.WriteString("\" go=\"")
 		xml.EscapeText(&out, []byte(v.Go))
 		out.WriteString("\"/>\n")
-		_ = b
 		_, e := w.Write(out.Bytes())
 		return e
 	}
@@ -382,10 +385,13 @@ func Write(w io.Writer, f string, doc any) error {
 	}
 	return writeXML(w, doc)
 }
-func Redact(doc any) any {
-	clone := func(src, dst any) bool {
+func Redact(doc any) (any, error) {
+	clone := func(src, dst any) error {
 		b, err := json.Marshal(src)
-		return err == nil && json.Unmarshal(b, dst) == nil
+		if err != nil {
+			return err
+		}
+		return json.Unmarshal(b, dst)
 	}
 	maskMAC := func(s string) string {
 		s = strings.ToLower(s)
@@ -408,20 +414,29 @@ func Redact(doc any) any {
 		return Redact(&d)
 	case *model.ScanReport:
 		if d == nil {
-			return d
+			return d, nil
 		}
 		v := new(model.ScanReport)
-		if !clone(d, v) {
-			return nil
+		if err := clone(d, v); err != nil {
+			return nil, err
 		}
 		v.Options.Redacted = true
 		v.Host.User = "redacted"
 		mapIP := map[string]string{}
+		mapText := map[string]string{}
+		hostNumber := 0
 		for i := range v.Ranges {
 			r := &v.Ranges[i]
 			mapIP[r.Target] = fmt.Sprintf("range%d", i+1)
 			r.Target = fmt.Sprintf("range%d", i+1)
-			sort.Slice(r.Hosts, func(a, b int) bool { return r.Hosts[a].IP < r.Hosts[b].IP })
+			sort.Slice(r.Hosts, func(a, b int) bool {
+				x, ex := netip.ParseAddr(r.Hosts[a].IP)
+				y, ey := netip.ParseAddr(r.Hosts[b].IP)
+				if ex == nil && ey == nil {
+					return x.Compare(y) < 0
+				}
+				return r.Hosts[a].IP < r.Hosts[b].IP
+			})
 			for j := range r.Hosts {
 				h := &r.Hosts[j]
 				mask := fmt.Sprintf("r%d.h%d", i+1, j+1)
@@ -429,13 +444,24 @@ func Redact(doc any) any {
 				h.IP = mask
 				h.MAC = maskMAC(h.MAC)
 				if h.Hostname != "" {
-					h.Hostname = fmt.Sprintf("host-%d", j+1)
+					hostNumber++
+					replacement := fmt.Sprintf("host-%d", hostNumber)
+					mapText[h.Hostname] = replacement
+					h.Hostname = replacement
 				}
 			}
 			if r.Interface != "" {
 				r.Interface = fmt.Sprintf("if%d", r.InterfaceIndex)
 			}
 		}
+		for ip, replacement := range mapIP {
+			mapText[ip] = replacement
+		}
+		replacerPairs := []string{}
+		for old, newv := range mapText {
+			replacerPairs = append(replacerPairs, old, newv)
+		}
+		textReplace := strings.NewReplacer(replacerPairs...)
 		unknown := 0
 		replace := func(s string) string {
 			if x, ok := mapIP[s]; ok {
@@ -448,95 +474,161 @@ func Redact(doc any) any {
 			v.Excluded[i] = replace(v.Excluded[i])
 		}
 		for i := range v.Errors {
+			v.Errors[i].Message = textReplace.Replace(v.Errors[i].Message)
 			if v.Errors[i].Target != "" {
 				v.Errors[i].Target = replace(v.Errors[i].Target)
 			}
 		}
 		for i := range v.Ranges {
 			for j := range v.Ranges[i].Errors {
+				v.Ranges[i].Errors[j].Message = textReplace.Replace(v.Ranges[i].Errors[j].Message)
 				if v.Ranges[i].Errors[j].Target != "" {
 					v.Ranges[i].Errors[j].Target = replace(v.Ranges[i].Errors[j].Target)
 				}
 			}
 		}
-		return v
+		return v, nil
 	case *model.NeighborsReport:
 		if d == nil {
-			return d
+			return d, nil
 		}
 		v := new(model.NeighborsReport)
-		clone(d, v)
+		if err := clone(d, v); err != nil {
+			return nil, err
+		}
 		v.Host.User = "redacted"
 		for i := range v.Neighbors {
 			v.Neighbors[i].IP = fmt.Sprintf("r1.h%d", i+1)
 			v.Neighbors[i].MAC = maskMAC(v.Neighbors[i].MAC)
-			v.Neighbors[i].Interface = fmt.Sprintf("if%d", v.Neighbors[i].InterfaceIndex)
+			if v.Neighbors[i].Interface != "" {
+				v.Neighbors[i].Interface = fmt.Sprintf("if%d", v.Neighbors[i].InterfaceIndex)
+			}
 		}
-		return v
+		return v, nil
 	case *model.InterfacesReport:
 		if d == nil {
-			return d
+			return d, nil
 		}
 		v := new(model.InterfacesReport)
-		clone(d, v)
+		if err := clone(d, v); err != nil {
+			return nil, err
+		}
 		v.Host.User = "redacted"
 		for i := range v.Interfaces {
 			v.Interfaces[i].Name = fmt.Sprintf("if%d", v.Interfaces[i].Index)
 			v.Interfaces[i].MAC = maskMAC(v.Interfaces[i].MAC)
 		}
-		return v
+		for i := range v.Interfaces {
+			renameAddresses := func(xs []string, prefix string) []string {
+				out := []string{}
+				for j, s := range xs {
+					p, bits, ok := strings.Cut(s, "/")
+					if !ok {
+						p = s
+						bits = ""
+					}
+					suffix := fmt.Sprintf("%s.a%d", prefix, j+1)
+					if bits != "" {
+						suffix += "/" + bits
+					}
+					_ = p
+					out = append(out, suffix)
+				}
+				return out
+			}
+			prefix := fmt.Sprintf("if%d", v.Interfaces[i].Index)
+			v.Interfaces[i].IPv4 = renameAddresses(v.Interfaces[i].IPv4, prefix)
+			v.Interfaces[i].IPv6 = renameAddresses(v.Interfaces[i].IPv6, prefix)
+			for j := range v.Interfaces[i].Gateways {
+				v.Interfaces[i].Gateways[j] = fmt.Sprintf("%s.gw%d", prefix, j+1)
+			}
+		}
+		return v, nil
 	case *model.BenchArpReport:
 		if d == nil {
-			return d
+			return d, nil
 		}
 		v := new(model.BenchArpReport)
-		clone(d, v)
+		if err := clone(d, v); err != nil {
+			return nil, err
+		}
 		v.Options.Redacted = true
 		v.Host.User = "redacted"
 		v.Target = "range1"
-		return v
+		return v, nil
 	case *model.BenchRateReport:
 		if d == nil {
-			return d
+			return d, nil
 		}
 		v := new(model.BenchRateReport)
-		clone(d, v)
+		if err := clone(d, v); err != nil {
+			return nil, err
+		}
 		v.Options.Redacted = true
 		v.Host.User = "redacted"
 		v.Targets = "range1"
 		for i := range v.Events {
 			v.Events[i].Message = ""
 		}
-		return v
+		return v, nil
 	case *model.VersionReport:
 		if d == nil {
-			return d
+			return d, nil
 		}
 		v := *d
-		return &v
+		return &v, nil
 	case model.VersionReport:
-		return d
+		return d, nil
 	default:
-		return nil
+		return nil, fmt.Errorf("unsupported document type %T", doc)
 	}
 }
 func writeXML(w io.Writer, doc any) error {
 	var b bytes.Buffer
-	e := xml.NewEncoder(&b)
-	e.Indent("", "  ")
-	attrs := func(p ...string) []xml.Attr {
-		a := []xml.Attr{}
+	escape := func(s string) string {
+		var q bytes.Buffer
+		_ = xml.EscapeText(&q, []byte(s))
+		x := q.String()
+		x = strings.ReplaceAll(x, "\"", "&#34;")
+		x = strings.ReplaceAll(x, "\n", "&#xA;")
+		x = strings.ReplaceAll(x, "\r", "&#xD;")
+		x = strings.ReplaceAll(x, "\t", "&#x9;")
+		return x
+	}
+	attrs := func(p ...string) string {
+		var q strings.Builder
 		for i := 0; i+1 < len(p); i += 2 {
-			if p[i+1] != "" && !(p[i+1] == "0" && (p[i] == "interfaceIndex" || p[i] == "mtu" || p[i] == "confidence" || p[i] == "rttMs")) {
-				a = append(a, xml.Attr{Name: xml.Name{Local: p[i]}, Value: p[i+1]})
+			if p[i+1] == "" || p[i+1] == "0" && (p[i] == "interfaceIndex" || p[i] == "mtu" || p[i] == "confidence") {
+				continue
 			}
+			q.WriteByte(' ')
+			q.WriteString(p[i])
+			q.WriteString("=\"")
+			q.WriteString(escape(p[i+1]))
+			q.WriteByte('"')
 		}
-		return a
+		return q.String()
 	}
-	start := func(n string, p ...string) error {
-		return e.EncodeToken(xml.StartElement{Name: xml.Name{Local: n}, Attr: attrs(p...)})
+	open := func(depth int, n string, p ...string) {
+		b.WriteString(strings.Repeat("  ", depth))
+		b.WriteByte('<')
+		b.WriteString(n)
+		b.WriteString(attrs(p...))
+		b.WriteString(">\n")
 	}
-	end := func(n string) error { return e.EncodeToken(xml.EndElement{Name: xml.Name{Local: n}}) }
+	close := func(depth int, n string) {
+		b.WriteString(strings.Repeat("  ", depth))
+		b.WriteString("</")
+		b.WriteString(n)
+		b.WriteString(">\n")
+	}
+	empty := func(depth int, n string, p ...string) {
+		b.WriteString(strings.Repeat("  ", depth))
+		b.WriteByte('<')
+		b.WriteString(n)
+		b.WriteString(attrs(p...))
+		b.WriteString("/>\n")
+	}
 	list := func(v any) string {
 		switch x := v.(type) {
 		case []int:
@@ -553,123 +645,105 @@ func writeXML(w io.Writer, doc any) error {
 	hdr := func(d model.Document, h model.Host) []string {
 		return []string{"tool", d.Tool, "version", d.Version, "command", d.Command, "startedAt", stamp(d.StartedAt), "completedAt", stamp(d.CompletedAt), "durationMs", strconv.FormatInt(d.DurationMs, 10), "os", h.OS, "osVersion", h.OSVersion, "arch", h.Arch, "user", h.User, "elevated", strconv.FormatBool(h.Elevated), "restrictedSid", strconv.FormatBool(h.RestrictedSid), "service", strconv.FormatBool(h.Service)}
 	}
-	child := func(n string, p ...string) error {
-		if er := e.EncodeToken(xml.StartElement{Name: xml.Name{Local: n}, Attr: attrs(p...)}); er != nil {
-			return er
-		}
-		return e.EncodeToken(xml.EndElement{Name: xml.Name{Local: n}})
+	noChildrenClose := func(depth int, name string, pairs []string) {
+		b.WriteString(strings.Repeat("  ", depth))
+		b.WriteByte('<')
+		b.WriteString(name)
+		b.WriteString(attrs(pairs...))
+		b.WriteString("/>\n")
 	}
 	switch d := doc.(type) {
 	case *model.ScanReport:
 		p := hdr(d.Document, d.Host)
 		p = append(p, "methods", list(d.Options.Methods), "ports", list(d.Options.Ports), "rate", strconv.Itoa(d.Options.Rate), "concurrency", strconv.Itoa(d.Options.Concurrency), "timeoutMs", strconv.Itoa(d.Options.TimeoutMs), "retries", strconv.Itoa(d.Options.Retries), "refusalThreshold", strconv.FormatFloat(round(d.Options.RefusalThreshold, 2), 'f', -1, 64), "redacted", strconv.FormatBool(d.Options.Redacted), "excluded", list(d.Excluded))
-		if er := start("scan", p...); er != nil {
-			return er
-		}
+		open(0, "scan", p...)
 		for _, r := range d.Ranges {
-			if er := start("range", "target", r.Target, "interface", r.Interface, "interfaceIndex", strconv.Itoa(r.InterfaceIndex), "reach", string(r.Reach), "addresses", strconv.Itoa(r.Addresses), "alive", strconv.Itoa(r.Alive), "refusalRatio", strconv.FormatFloat(round(r.RefusalRatio, 2), 'f', -1, 64), "suspectRefusals", strconv.FormatBool(r.SuspectRefusals), "durationMs", strconv.FormatInt(r.DurationMs, 10)); er != nil {
-				return er
+			rp := []string{"target", r.Target, "interface", r.Interface, "interfaceIndex", strconv.Itoa(r.InterfaceIndex), "reach", string(r.Reach), "addresses", strconv.Itoa(r.Addresses), "alive", strconv.Itoa(r.Alive), "refusalRatio", strconv.FormatFloat(round(r.RefusalRatio, 2), 'f', -1, 64), "suspectRefusals", strconv.FormatBool(r.SuspectRefusals), "durationMs", strconv.FormatInt(r.DurationMs, 10)}
+			if len(r.Hosts) == 0 && len(r.Errors) == 0 {
+				noChildrenClose(1, "range", rp)
+				continue
 			}
-			for _, h := range r.Hosts {
-				if er := child("host", "ip", h.IP, "alive", strconv.FormatBool(h.Alive), "methods", list(h.Methods), "mac", h.MAC, "macPrivate", strconv.FormatBool(h.MACPrivate), "vendor", h.Vendor, "hostname", h.Hostname, "type", h.Type, "confidence", strconv.Itoa(h.Confidence), "rttMs", strconv.FormatFloat(round(h.RTTMs, 1), 'f', -1, 64), "openPorts", list(h.OpenPorts), "refusedPorts", list(h.RefusedPorts), "suspect", strconv.FormatBool(h.Suspect)); er != nil {
-					return er
+			open(1, "range", rp...)
+			hosts := append([]model.HostResult(nil), r.Hosts...)
+			sort.Slice(hosts, func(i, j int) bool {
+				a, ea := netip.ParseAddr(hosts[i].IP)
+				z, ez := netip.ParseAddr(hosts[j].IP)
+				if ea == nil && ez == nil {
+					return a.Compare(z) < 0
 				}
+				return hosts[i].IP < hosts[j].IP
+			})
+			for _, h := range hosts {
+				rtt := ""
+				if h.RTTMs != 0 || hasString(h.Methods, "icmp") {
+					rtt = strconv.FormatFloat(round(h.RTTMs, 1), 'f', -1, 64)
+				}
+				empty(2, "host", "ip", h.IP, "alive", strconv.FormatBool(h.Alive), "methods", list(h.Methods), "mac", h.MAC, "macPrivate", strconv.FormatBool(h.MACPrivate), "vendor", h.Vendor, "hostname", h.Hostname, "type", h.Type, "confidence", strconv.Itoa(h.Confidence), "rttMs", rtt, "openPorts", list(h.OpenPorts), "refusedPorts", list(h.RefusedPorts), "suspect", strconv.FormatBool(h.Suspect))
 			}
 			for _, x := range r.Errors {
-				if er := child("error", "scope", string(x.Scope), "target", x.Target, "method", x.Method, "message", x.Message); er != nil {
-					return er
-				}
+				empty(2, "error", "scope", string(x.Scope), "target", x.Target, "method", x.Method, "message", x.Message)
 			}
-			if er := end("range"); er != nil {
-				return er
-			}
+			close(1, "range")
 		}
 		for _, x := range d.Errors {
-			if er := child("error", "scope", string(x.Scope), "target", x.Target, "method", x.Method, "message", x.Message); er != nil {
-				return er
-			}
+			empty(1, "error", "scope", string(x.Scope), "target", x.Target, "method", x.Method, "message", x.Message)
 		}
-		if er := end("scan"); er != nil {
-			return er
-		}
+		close(0, "scan")
 	case *model.InterfacesReport:
-		p := hdr(d.Document, d.Host)
-		if er := start("interfaces", p...); er != nil {
-			return er
-		}
-		for _, x := range d.Interfaces {
-			if er := child("interface", "name", x.Name, "index", strconv.Itoa(x.Index), "mac", x.MAC, "type", string(x.Type), "up", strconv.FormatBool(x.Up), "ipv4", list(x.IPv4), "ipv6", list(x.IPv6), "gateways", list(x.Gateways), "mtu", strconv.Itoa(x.MTU)); er != nil {
-				return er
+		if len(d.Interfaces) == 0 {
+			noChildrenClose(0, "interfaces", hdr(d.Document, d.Host))
+		} else {
+			open(0, "interfaces", hdr(d.Document, d.Host)...)
+			for _, x := range d.Interfaces {
+				empty(1, "interface", "name", x.Name, "index", strconv.Itoa(x.Index), "mac", x.MAC, "type", string(x.Type), "up", strconv.FormatBool(x.Up), "ipv4", list(x.IPv4), "ipv6", list(x.IPv6), "gateways", list(x.Gateways), "mtu", strconv.Itoa(x.MTU))
 			}
-		}
-		if er := end("interfaces"); er != nil {
-			return er
+			close(0, "interfaces")
 		}
 	case *model.NeighborsReport:
-		if er := start("neighbors", hdr(d.Document, d.Host)...); er != nil {
-			return er
-		}
-		for _, x := range d.Neighbors {
-			if er := child("neighbor", "ip", x.IP, "mac", x.MAC, "interface", x.Interface, "interfaceIndex", strconv.Itoa(x.InterfaceIndex), "state", string(x.State), "vendor", x.Vendor); er != nil {
-				return er
+		if len(d.Neighbors) == 0 {
+			noChildrenClose(0, "neighbors", hdr(d.Document, d.Host))
+		} else {
+			open(0, "neighbors", hdr(d.Document, d.Host)...)
+			for _, x := range d.Neighbors {
+				empty(1, "neighbor", "ip", x.IP, "mac", x.MAC, "interface", x.Interface, "interfaceIndex", strconv.Itoa(x.InterfaceIndex), "state", string(x.State), "vendor", x.Vendor)
 			}
-		}
-		if er := end("neighbors"); er != nil {
-			return er
+			close(0, "neighbors")
 		}
 	case *model.BenchArpReport:
 		p := hdr(d.Document, d.Host)
 		p = append(p, "kind", string(d.Kind), "target", d.Target, "addresses", strconv.Itoa(d.Addresses), "baseline", strconv.Itoa(d.Baseline), "concurrencyLevels", list(d.Options.ConcurrencyLevels), "repeat", strconv.Itoa(d.Options.Repeat), "timeoutMs", strconv.FormatInt(d.Options.TimeoutMs, 10), "redacted", strconv.FormatBool(d.Options.Redacted))
-		if er := start("bench", p...); er != nil {
-			return er
-		}
-		for _, x := range d.Runs {
-			if er := child("run", "concurrency", strconv.Itoa(x.Concurrency), "repeat", strconv.Itoa(x.Repeat), "durationMs", strconv.FormatInt(x.DurationMs, 10), "found", strconv.Itoa(x.Found), "missedBaseline", strconv.Itoa(x.MissedBaseline), "timeouts", strconv.Itoa(x.Timeouts), "avgCallMs", strconv.FormatFloat(round(x.AvgCallMs, 1), 'f', -1, 64), "p95CallMs", strconv.FormatFloat(round(x.P95CallMs, 1), 'f', -1, 64)); er != nil {
-				return er
+		if len(d.Runs) == 0 {
+			noChildrenClose(0, "bench", p)
+		} else {
+			open(0, "bench", p...)
+			for _, x := range d.Runs {
+				empty(1, "run", "concurrency", strconv.Itoa(x.Concurrency), "repeat", strconv.Itoa(x.Repeat), "durationMs", strconv.FormatInt(x.DurationMs, 10), "found", strconv.Itoa(x.Found), "missedBaseline", strconv.Itoa(x.MissedBaseline), "timeouts", strconv.Itoa(x.Timeouts), "avgCallMs", strconv.FormatFloat(round(x.AvgCallMs, 1), 'f', -1, 64), "p95CallMs", strconv.FormatFloat(round(x.P95CallMs, 1), 'f', -1, 64))
 			}
+			close(0, "bench")
 		}
-		if er := end("bench"); er != nil {
-			return er
-		}
-	case *model.VersionReport:
-		return WriteVersion(w, "xml", *d)
 	case *model.BenchRateReport:
 		p := hdr(d.Document, d.Host)
 		p = append(p, "kind", string(d.Kind), "targets", d.Targets, "addresses", strconv.Itoa(d.Addresses), "methods", list(d.Options.Methods), "rates", list(d.Options.Rates), "ports", list(d.Options.Ports), "timeoutMs", strconv.FormatInt(d.Options.TimeoutMs, 10), "events", strconv.FormatBool(d.Options.Events), "redacted", strconv.FormatBool(d.Options.Redacted))
 		if d.Security != nil {
 			p = append(p, "defenderVersion", d.Security.DefenderVersion, "engineVersion", d.Security.EngineVersion, "signatureVersion", d.Security.SignatureVersion, "realtime", strconv.FormatBool(d.Security.Realtime))
 		}
-		if er := start("bench", p...); er != nil {
-			return er
-		}
-		for _, x := range d.Runs {
-			if er := child("run", "method", x.Method, "rate", strconv.Itoa(x.Rate), "ports", list(x.Ports), "sent", strconv.Itoa(x.Sent), "answered", strconv.Itoa(x.Answered), "open", strconv.Itoa(x.Open), "refused", strconv.Itoa(x.Refused), "durationMs", strconv.FormatInt(x.DurationMs, 10), "actualRate", strconv.FormatFloat(round(x.ActualRate, 1), 'f', -1, 64), "events", strconv.Itoa(x.Events)); er != nil {
-				return er
+		if len(d.Runs) == 0 && len(d.Events) == 0 {
+			noChildrenClose(0, "bench", p)
+		} else {
+			open(0, "bench", p...)
+			for _, x := range d.Runs {
+				empty(1, "run", "method", x.Method, "rate", strconv.Itoa(x.Rate), "ports", list(x.Ports), "sent", strconv.Itoa(x.Sent), "answered", strconv.Itoa(x.Answered), "open", strconv.Itoa(x.Open), "refused", strconv.Itoa(x.Refused), "durationMs", strconv.FormatInt(x.DurationMs, 10), "actualRate", strconv.FormatFloat(round(x.ActualRate, 1), 'f', -1, 64), "events", strconv.Itoa(x.Events))
 			}
-		}
-		for _, x := range d.Events {
-			if er := child("event", "run", strconv.Itoa(x.Run), "time", stamp(x.Time), "id", strconv.Itoa(x.ID), "level", x.Level, "provider", x.Provider, "message", x.Message); er != nil {
-				return er
+			for _, x := range d.Events {
+				empty(1, "event", "run", strconv.Itoa(x.Run), "time", stamp(x.Time), "id", strconv.Itoa(x.ID), "level", x.Level, "provider", x.Provider, "message", x.Message)
 			}
+			close(0, "bench")
 		}
-		if er := end("bench"); er != nil {
-			return er
-		}
+	case *model.VersionReport:
+		return WriteVersion(w, "xml", *d)
 	default:
 		return fmt.Errorf("unsupported document type %T", doc)
 	}
-	if er := e.Flush(); er != nil {
-		return er
-	}
-	// encoding/xml emits explicit end tags for empty token pairs; use XML's
-	// canonical self-closing form for the leaf records in this format.
-	s := b.String()
-	for _, n := range []string{"host", "error", "interface", "neighbor", "run", "event", "range", "scan", "interfaces", "neighbors", "bench"} {
-		s = strings.ReplaceAll(s, "></"+n+">", "/>")
-	}
-	b.Reset()
-	b.WriteString(s)
-	b.WriteByte('\n')
-	_, er := w.Write(b.Bytes())
-	return er
+	_, err := w.Write(b.Bytes())
+	return err
 }

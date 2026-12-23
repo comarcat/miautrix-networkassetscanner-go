@@ -1,7 +1,7 @@
 {
   "tool": "mnas-go",
   "version": "0.1.0",
-  "command": "scan",
+  "command": "bench arp",
   "startedAt": "2026-12-23T02:54:18.123Z",
   "completedAt": "2026-12-23T02:54:19.123Z",
   "durationMs": 1000,
@@ -16,25 +16,27 @@
   },
   "kind": "arp",
   "target": "10.0.0.0/24",
-  "addresses": 0,
-  "baseline": 0,
+  "addresses": 254,
+  "baseline": 37,
   "options": {
     "concurrencyLevels": [
       8
     ],
     "repeat": 1,
+    "timeoutMs": 1000,
+    "events": false,
     "redacted": false
   },
   "runs": [
     {
       "concurrency": 8,
       "repeat": 1,
-      "durationMs": 0,
-      "found": 0,
+      "durationMs": 1000,
+      "found": 37,
       "missedBaseline": 0,
       "timeouts": 0,
-      "avgCallMs": 0,
-      "p95CallMs": 0
+      "avgCallMs": 0.8,
+      "p95CallMs": 10.9
     }
   ]
 }

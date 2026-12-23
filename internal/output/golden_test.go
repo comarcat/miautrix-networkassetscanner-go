@@ -21,14 +21,25 @@ func fixtures() map[string]any {
 	base := model.Document{Tool: "mnas-go", Version: "0.1.0", Command: "scan", StartedAt: t, CompletedAt: t.Add(time.Second), DurationMs: 1000}
 	host := model.Host{OS: "linux", OSVersion: "6.1", Arch: "amd64", User: "tech"}
 	scan := &model.ScanReport{Document: base, Host: host, Options: model.Options{Methods: []string{"arp", "icmp"}, Ports: []int{22, 80}, Rate: 100, Concurrency: 4, TimeoutMs: 1000, RefusalThreshold: .8}, Excluded: []string{"10.0.0.2"}, Ranges: []model.Range{
-		{Target: "10.0.0.0/24", Interface: "eth0", InterfaceIndex: 2, Reach: model.ReachRouted, Hosts: []model.HostResult{{IP: "10.0.0.1", Alive: true, Methods: []string{"arp"}, MAC: "00:15:5d:01:02:03", Hostname: "srv", Confidence: 80}}, Errors: []model.Error{{Scope: model.ScopeHost, Target: "10.0.0.9", Method: "dns", Message: "lookup failed"}}},
+		{Target: "10.0.0.0/24", Interface: "eth0", InterfaceIndex: 2, Reach: model.ReachRouted, Addresses: 2, Alive: 2, SuspectRefusals: true, Hosts: []model.HostResult{{IP: "10.0.0.10", Alive: true, Methods: []string{"arp"}, MAC: "00:15:5d:01:02:03", Hostname: "srv10", Vendor: "Microsoft", Type: "WindowsServer", Confidence: 80, RTTMs: .84, OpenPorts: []int{22}, RefusedPorts: []int{80}, MACPrivate: true, Suspect: true}, {IP: "10.0.0.2", Alive: true, Methods: []string{"icmp"}, Hostname: "srv2", RTTMs: .04}}, Errors: []model.Error{{Scope: model.ScopeHost, Target: "10.0.0.9", Method: "dns", Message: "lookup failed for srv10 at 10.0.0.10"}}},
 		{Target: "10.0.1.0/24"},
 	}}
-	iface := &model.InterfacesReport{Document: base, Host: host, Interfaces: []model.Interface{{Name: "eth0", Index: 2, Up: true, IPv4: []string{"10.0.0.1/24"}}}}
+	iface := &model.InterfacesReport{Document: base, Host: host, Interfaces: []model.Interface{{Name: "eth0", Index: 2, Up: true, MTU: 1500, IPv4: []string{"10.0.0.1/24"}, IPv6: []string{"fe80::1/64"}, Gateways: []string{"10.0.0.254"}}}}
 	neighbors := &model.NeighborsReport{Document: base, Host: host, Neighbors: []model.Neighbor{{IP: "10.0.0.1", MAC: "00:15:5d:01:02:03", Interface: "eth0", InterfaceIndex: 2, State: model.NeighborReachable}}}
-	arp := &model.BenchArpReport{Document: base, Host: host, Kind: model.BenchARP, Target: "10.0.0.0/24", Addresses: 0, Baseline: 0, Options: model.BenchOptions{ConcurrencyLevels: []int{8}, Repeat: 1}, Runs: []model.BenchArpRun{{Concurrency: 8, Repeat: 1}}}
-	rate := &model.BenchRateReport{Document: base, Host: host, Kind: model.BenchRate, Targets: "10.0.0.0/24", Addresses: 0, Options: model.BenchOptions{Methods: []string{"icmp"}, Rates: []int{100}, Events: true}, Runs: []model.BenchRateRun{{Method: "icmp", Rate: 100, Sent: 0, Answered: 0}}, Events: []model.BenchEvent{{Run: 1, Time: t, ID: 42, Level: "warning", Message: "event detail"}}}
-	return map[string]any{"version": model.VersionReport{Tool: "mnas-go", Version: "0.1.0", OS: "linux", Arch: "amd64", Go: "go1.27.5"}, "scan": scan, "interfaces": iface, "neighbors": neighbors, "bench-arp": arp, "bench-rate": rate, "scan-redacted": Redact(scan), "bench-rate-redacted": Redact(rate)}
+	arpcmd := base
+	arpcmd.Command = "bench arp"
+	arp := &model.BenchArpReport{Document: arpcmd, Host: host, Kind: model.BenchARP, Target: "10.0.0.0/24", Addresses: 254, Baseline: 37, Options: model.BenchOptions{ConcurrencyLevels: []int{8}, Repeat: 1, TimeoutMs: 1000}, Runs: []model.BenchArpRun{{Concurrency: 8, Repeat: 1, DurationMs: 1000, Found: 37, AvgCallMs: 0.84, P95CallMs: 10.85}}}
+	ratecmd := base
+	ratecmd.Command = "bench"
+	rate := &model.BenchRateReport{Document: ratecmd, Host: host, Kind: model.BenchRate, Targets: "10.0.0.0/24", Addresses: 254, Options: model.BenchOptions{Methods: []string{"icmp"}, Rates: []int{100}, Events: true}, Runs: []model.BenchRateRun{{Method: "icmp", Rate: 100, Sent: 254, Answered: 12, ActualRate: 97.65}}, Events: []model.BenchEvent{{Run: 1, Time: t, ID: 42, Level: "warning", Message: "event detail"}}}
+	return map[string]any{"version": model.VersionReport{Tool: "mnas-go", Version: "0.1.0", OS: "linux", Arch: "amd64", Go: "go1.27.5"}, "scan": scan, "interfaces": iface, "neighbors": neighbors, "bench-arp": arp, "bench-rate": rate, "scan-redacted": mustRedact(scan), "bench-rate-redacted": mustRedact(rate)}
+}
+func mustRedact(v any) any {
+	x, e := Redact(v)
+	if e != nil {
+		panic(e)
+	}
+	return x
 }
 func TestGoldensAndRoundTrips(t *testing.T) {
 	for name, doc := range fixtures() {
@@ -56,11 +67,25 @@ func TestGoldensAndRoundTrips(t *testing.T) {
 				}
 				if format == "json" {
 					var v any
-					if err = json.Unmarshal(b.Bytes(), &v); err != nil {
+					switch doc.(type) {
+					case model.VersionReport:
+						v = &versionJSON{}
+					case *model.ScanReport:
+						v = &scanJSON{}
+					case *model.InterfacesReport:
+						v = &interfacesJSON{}
+					case *model.NeighborsReport:
+						v = &neighborsJSON{}
+					case *model.BenchArpReport:
+						v = &arpJSON{}
+					case *model.BenchRateReport:
+						v = &rateJSON{}
+					}
+					if err = json.Unmarshal(b.Bytes(), v); err != nil {
 						t.Fatal(err)
 					}
 				} else {
-					var v any
+					var v xmlRoundTripDoc
 					if err = xml.Unmarshal(b.Bytes(), &v); err != nil {
 						t.Fatal(err)
 					}
@@ -69,10 +94,24 @@ func TestGoldensAndRoundTrips(t *testing.T) {
 		}
 	}
 }
+
+type xmlRoundTripDoc struct {
+	XMLName  xml.Name
+	Attrs    []xml.Attr           `xml:",any,attr"`
+	Children []xmlRoundTripRecord `xml:",any"`
+}
+type xmlRoundTripRecord struct {
+	XMLName  xml.Name
+	Attrs    []xml.Attr           `xml:",any,attr"`
+	Children []xmlRoundTripRecord `xml:",any"`
+}
+
 func TestRedactDoesNotMutate(t *testing.T) {
 	src := fixtures()["scan"].(*model.ScanReport)
 	before, _ := json.Marshal(src)
-	_ = Redact(src)
+	if _, err := Redact(src); err != nil {
+		t.Fatal(err)
+	}
 	after, _ := json.Marshal(src)
 	if !reflect.DeepEqual(before, after) {
 		t.Fatal("Redact mutated input")

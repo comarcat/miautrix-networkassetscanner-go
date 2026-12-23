@@ -26,11 +26,12 @@
     "rate": 100,
     "concurrency": 4,
     "timeoutMs": 1000,
+    "retries": 0,
     "refusalThreshold": 0.8,
     "redacted": true
   },
   "excluded": [
-    "r0.h1"
+    "r1.h1"
   ],
   "ranges": [
     {
@@ -38,31 +39,51 @@
       "interface": "if2",
       "interfaceIndex": 2,
       "reach": "routed",
-      "addresses": 0,
-      "alive": 0,
+      "addresses": 2,
+      "alive": 2,
       "refusalRatio": 0,
-      "suspectRefusals": false,
+      "suspectRefusals": true,
       "durationMs": 0,
       "hosts": [
         {
           "ip": "r1.h1",
           "alive": true,
           "methods": [
+            "icmp"
+          ],
+          "macPrivate": false,
+          "hostname": "host-1",
+          "rttMs": 0,
+          "suspect": false
+        },
+        {
+          "ip": "r1.h2",
+          "alive": true,
+          "methods": [
             "arp"
           ],
           "mac": "00:15:5d:xx:xx:xx",
-          "macPrivate": false,
-          "hostname": "host-1",
+          "macPrivate": true,
+          "vendor": "Microsoft",
+          "hostname": "host-2",
+          "type": "WindowsServer",
           "confidence": 80,
-          "suspect": false
+          "rttMs": 0.8,
+          "openPorts": [
+            22
+          ],
+          "refusedPorts": [
+            80
+          ],
+          "suspect": true
         }
       ],
       "errors": [
         {
           "scope": "host",
-          "target": "r0.h2",
+          "target": "r0.h1",
           "method": "dns",
-          "message": "lookup failed"
+          "message": "lookup failed for host-2 at r1.h2"
         }
       ]
     },
@@ -72,10 +93,7 @@
       "alive": 0,
       "refusalRatio": 0,
       "suspectRefusals": false,
-      "durationMs": 0,
-      "hosts": [],
-      "errors": []
+      "durationMs": 0
     }
-  ],
-  "errors": []
+  ]
 }

@@ -1,7 +1,8 @@
-<scan tool="mnas-go" version="0.1.0" command="scan" startedAt="2026-12-23T02:54:18.123Z" completedAt="2026-12-23T02:54:19.123Z" durationMs="1000" os="linux" osVersion="6.1" arch="amd64" user="redacted" elevated="false" restrictedSid="false" service="false" methods="arp,icmp" ports="22,80" rate="100" concurrency="4" timeoutMs="1000" retries="0" refusalThreshold="0.8" redacted="true" excluded="r0.h1">
-  <range target="range1" interface="if2" interfaceIndex="2" reach="routed" addresses="0" alive="0" refusalRatio="0" suspectRefusals="false" durationMs="0">
-    <host ip="r1.h1" alive="true" methods="arp" mac="00:15:5d:xx:xx:xx" macPrivate="false" hostname="host-1" confidence="80" suspect="false"/>
-    <error scope="host" target="r0.h2" method="dns" message="lookup failed"/>
+<scan tool="mnas-go" version="0.1.0" command="scan" startedAt="2026-12-23T02:54:18.123Z" completedAt="2026-12-23T02:54:19.123Z" durationMs="1000" os="linux" osVersion="6.1" arch="amd64" user="redacted" elevated="false" restrictedSid="false" service="false" methods="arp,icmp" ports="22,80" rate="100" concurrency="4" timeoutMs="1000" retries="0" refusalThreshold="0.8" redacted="true" excluded="r1.h1">
+  <range target="range1" interface="if2" interfaceIndex="2" reach="routed" addresses="2" alive="2" refusalRatio="0" suspectRefusals="true" durationMs="0">
+    <host ip="r1.h1" alive="true" methods="icmp" macPrivate="false" hostname="host-1" rttMs="0" suspect="false"/>
+    <host ip="r1.h2" alive="true" methods="arp" mac="00:15:5d:xx:xx:xx" macPrivate="true" vendor="Microsoft" hostname="host-2" type="WindowsServer" confidence="80" rttMs="0.8" openPorts="22" refusedPorts="80" suspect="true"/>
+    <error scope="host" target="r0.h1" method="dns" message="lookup failed for host-2 at r1.h2"/>
   </range>
   <range target="range2" addresses="0" alive="0" refusalRatio="0" suspectRefusals="false" durationMs="0"/>
 </scan>
