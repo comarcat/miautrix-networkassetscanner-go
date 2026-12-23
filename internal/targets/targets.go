@@ -30,10 +30,10 @@ func Parse(tokens []string, opt Options) ([]Range, []error) {
 	var out []Range
 	var errs []error
 	seen := map[netip.Addr]bool{}
+	// These capitalized messages match mnas and are displayed directly by the CLI.
+parseInputs:
 	for _, input := range tokens {
-		input = strings.ReplaceAll(input, " - ", "-")
-		input = strings.ReplaceAll(input, " -", "-")
-		input = strings.ReplaceAll(input, "- ", "-")
+		input = normalizeDashes(input)
 		for _, token := range strings.FieldsFunc(input, func(r rune) bool { return r == ',' || r == ';' || r == '\r' || r == '\n' || r == ' ' || r == '\t' }) {
 			r, err := parseToken(token, opt)
 			if err != nil {
@@ -54,7 +54,7 @@ func Parse(tokens []string, opt Options) ([]Range, []error) {
 			}
 			if len(seen) > MaxTotalAddresses {
 				errs = append(errs, fmt.Errorf("targets expand to more than %d addresses", MaxTotalAddresses))
-				break
+				break parseInputs
 			}
 		}
 	}
@@ -73,6 +73,12 @@ func parseToken(token string, opt Options) (Range, error) {
 		a, err := netip.ParseAddr(token)
 		if err != nil || !a.Is6() {
 			return bad()
+		}
+		if a.Is4In6() {
+			return Range{}, errors.New("IPv4-mapped IPv6 address; use the IPv4 form")
+		}
+		if a.Zone() != "" {
+			return Range{}, errors.New("Zoned IPv6 addresses are not supported")
 		}
 		if reason := refused(a, opt); reason != "" {
 			return Range{}, fmt.Errorf("Target %s is refused: %s", a, reason)
@@ -126,6 +132,7 @@ func parseToken(token string, opt Options) (Range, error) {
 	if count > MaxRangeAddresses {
 		return Range{}, fmt.Errorf("Target expands to %d addresses; the maximum is %d", count, MaxRangeAddresses)
 	}
+	// With the 1,024-address cap, checking both endpoints is sufficient because the allowed blocks are separated by larger gaps.
 	if reason := refused(first, opt); reason != "" {
 		return Range{}, fmt.Errorf("Target %s is refused: %s", first, reason)
 	}
@@ -227,13 +234,34 @@ func ReadFile(path string) ([]string, error) {
 	defer f.Close()
 	var out []string
 	s := bufio.NewScanner(f)
+	s.Buffer(make([]byte, 4096), 1024*1024)
 	for s.Scan() {
-		line := strings.TrimSpace(strings.SplitN(s.Text(), "#", 2)[0])
+		line := strings.TrimPrefix(s.Text(), "\uFEFF")
+		line = strings.TrimSpace(strings.SplitN(line, "#", 2)[0])
 		if line != "" {
 			out = append(out, line)
 		}
 	}
 	return out, s.Err()
+}
+
+func normalizeDashes(input string) string {
+	runes := []rune(input)
+	var out []rune
+	for i := 0; i < len(runes); i++ {
+		if runes[i] == '-' {
+			for len(out) > 0 && (out[len(out)-1] == ' ' || out[len(out)-1] == '\t' || out[len(out)-1] == '\r' || out[len(out)-1] == '\n') {
+				out = out[:len(out)-1]
+			}
+			out = append(out, '-')
+			for i+1 < len(runes) && (runes[i+1] == ' ' || runes[i+1] == '\t' || runes[i+1] == '\r' || runes[i+1] == '\n') {
+				i++
+			}
+			continue
+		}
+		out = append(out, runes[i])
+	}
+	return string(out)
 }
 
 func next(a netip.Addr) netip.Addr {
