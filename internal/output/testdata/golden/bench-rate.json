@@ -27,6 +27,7 @@
       100
     ],
     "timeoutMs": 0,
+    "tcpTimeoutMs": 1000,
     "events": true,
     "redacted": false
   },

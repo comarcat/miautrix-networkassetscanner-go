@@ -29,6 +29,7 @@ type Config struct {
 	Ports             []int
 	Rate, Concurrency int
 	Timeout           time.Duration
+	TCPTimeout        time.Duration
 	Retries           int
 	RefusalThreshold  float64
 	Probes            probe.Probes
@@ -63,6 +64,9 @@ func (l limiter) AcquireARP(ctx context.Context) (func(), error) {
 func Run(ctx context.Context, cfg Config) ([]RangeResult, []model.Error, error) {
 	if cfg.Rate <= 0 || cfg.Concurrency <= 0 || cfg.Timeout <= 0 || cfg.Retries < 0 || cfg.RefusalThreshold < 0 || cfg.RefusalThreshold > 1 {
 		return nil, nil, fmt.Errorf("invalid scan configuration")
+	}
+	if cfg.TCPTimeout <= 0 && enabledMethod(cfg.Methods, model.MethodTCP) {
+		return nil, nil, fmt.Errorf("invalid scan configuration: TCP timeout must be positive")
 	}
 	if cfg.Clock == nil {
 		cfg.Clock = time.Now
@@ -159,6 +163,15 @@ func Run(ctx context.Context, cfg Config) ([]RangeResult, []model.Error, error) 
 	return out, global, nil
 }
 
+func enabledMethod(methods []string, method string) bool {
+	for _, m := range methods {
+		if m == method {
+			return true
+		}
+	}
+	return false
+}
+
 func runHost(ctx context.Context, c Config, in RangeInput, l probe.Limiter, h *probe.HostState, gm *sync.Mutex, global *[]model.Error, arpOnce, icmpOnce *sync.Once, arpDisabled, icmpDisabled *atomic.Bool) {
 	enabled := func(m string) bool {
 		for _, x := range c.Methods {
@@ -228,7 +241,7 @@ func runHost(ctx context.Context, c Config, in RangeInput, l probe.Limiter, h *p
 			if ctx.Err() != nil {
 				return
 			}
-			open, ref, e := c.Probes.TCP(ctx, h.IP, p, c.Timeout, l)
+			open, ref, e := c.Probes.TCP(ctx, h.IP, p, c.TCPTimeout, l)
 			if e != nil {
 				if ctx.Err() != nil {
 					return

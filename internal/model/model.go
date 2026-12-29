@@ -27,6 +27,7 @@ type Options struct {
 	Rate             int
 	Concurrency      int
 	TimeoutMs        int
+	TCPTimeoutMs     int
 	Retries          int
 	RefusalThreshold float64
 	Redacted         bool
@@ -123,6 +124,7 @@ type BenchOptions struct {
 	Rates             []int
 	Ports             []int
 	TimeoutMs         int64
+	TCPTimeoutMs      int64
 	Events            bool
 	Redacted          bool
 }

@@ -47,6 +47,7 @@ Reads the host's neighbor table (Windows `GetIpNetTable2`, Linux `/proc/net/arp`
 | `--rate` | `100` | Maximum probes per second, across all methods and ranges |
 | `--concurrency` | `64` | Maximum hosts probed at the same time |
 | `--timeout` | `1000ms` | Per-probe timeout (Go duration) |
+| `--tcp-timeout` | automatic | TCP connect timeout. On Windows, the automatic value is at least `2500ms` because the Windows TCP stack retries refused connections (RST) for about 2 seconds; elsewhere it matches `--timeout`. An explicit positive duration is used as supplied. |
 | `--retries` | `1` | Extra attempts for ICMP and ARP |
 | `--oui-file` | none | IEEE `oui.csv` for vendor names |
 | `--refusal-threshold` | `0.8` | On a routed range, if this fraction or more of all addresses answer only with TCP refusals, those refusals are treated as the firewall answering and the hosts are marked `suspect` |
@@ -67,7 +68,7 @@ Measures `SendARP` (Windows only) over an on-link range.
 |---|---|---|
 | `--concurrency` | `8,16,32,64,128` | Concurrency levels to try, one run each |
 | `--repeat` | `1` | Runs per level |
-| `--timeout`, `--format`, `--out`, `--redact` | | As in `scan` |
+| `--timeout`, `--tcp-timeout`, `--format`, `--out`, `--redact` | | As in `scan` |
 
 Before each run it reads the neighbor table as a baseline, and reports for each run: total duration, addresses found, baseline entries missed, timeouts, and the average and 95th-percentile call time.
 
@@ -80,7 +81,8 @@ Sends ICMP echo and TCP connect probes at each rate and reports what the host an
 | `--ports` | `22,80,443,445,3389` | TCP ports |
 | `--methods` | `icmp,tcp` | |
 | `--events` | `true` | On Windows, collect `Microsoft-Windows-Windows Defender/Operational` events written during each run, plus the Windows and Defender versions |
-| `--timeout`, `--format`, `--out`, `--redact` | | As in `scan` |
+| `--timeout`, `--tcp-timeout` | | TCP uses its own automatic or explicit timeout; ICMP keeps `--timeout` |
+| `--format`, `--out`, `--redact` | | As in `scan` |
 
 ### `mnas-go service <install|start|status|uninstall>` (Windows only)
 Runs a command as a Windows service under a virtual account with a restricted service SID, the way the OpenRMM probe would run. `install` needs an elevated prompt; the service itself never runs elevated.

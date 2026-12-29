@@ -27,6 +27,7 @@
     "rate": 100,
     "concurrency": 4,
     "timeoutMs": 1000,
+    "tcpTimeoutMs": 2500,
     "retries": 0,
     "refusalThreshold": 0.8,
     "redacted": true

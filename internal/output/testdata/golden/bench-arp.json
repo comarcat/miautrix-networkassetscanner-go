@@ -25,6 +25,7 @@
     ],
     "repeat": 1,
     "timeoutMs": 1000,
+    "tcpTimeoutMs": 1000,
     "events": false,
     "redacted": false
   },
