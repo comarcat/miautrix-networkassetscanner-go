@@ -184,6 +184,7 @@ func TestRefusalRatioDenominatorAndMinimum(t *testing.T) {
 		{"ping devices excluded from denominator", 203, 51, 0, model.ReachRouted, 1, true},
 		{"unanswered included in denominator", 1, 0, 200, model.ReachRouted, 1.0 / 201, false},
 		{"minimum blocks one refusal", 1, 0, 0, model.ReachRouted, 1, false},
+		{"below minimum at high ratio", 7, 0, 1, model.ReachRouted, .875, false},
 		{"minimum boundary", 8, 0, 2, model.ReachRouted, .8, true},
 		{"onlink never flagged", 8, 0, 2, model.ReachOnlink, .8, false},
 	}

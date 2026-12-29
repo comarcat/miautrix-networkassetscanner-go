@@ -85,13 +85,13 @@ XML:
 | `range.reach` | `onlink` (host has an address in the range; ARP used) or `routed` |
 | `range.addresses` | Addresses probed after exclusions |
 | `range.refusalRatio` | Fraction of refusal-only plus unanswered hosts whose only answer was a TCP refusal |
-| `range.suspectRefusals` | `refusalRatio` reached `--refusal-threshold` on a routed range |
+| `range.suspectRefusals` | On routed ranges, `refusalRatio` reached `--refusal-threshold` and at least `--refusal-min` hosts answered only with TCP refusals |
 | `host.macPrivate` | The MAC has the locally administered bit set (randomized MAC) |
 | `host.confidence` | 0–100, how sure the type classification is |
 | `host.refusedPorts` | Ports that actively refused the connection |
+| `host.suspect` | Alive only through TCP refusals on a range with `suspectRefusals` |
 
 `refusalRatio` is refusal-only hosts divided by refusal-only plus unanswered hosts. Hosts that answered ping or have open ports are excluded from the denominator. A routed range is flagged only when the ratio reaches `refusalThreshold` and at least `refusalMin` refusal-only hosts were found; onlink ranges are never flagged.
-| `host.suspect` | Alive only through TCP refusals on a range with `suspectRefusals` |
 
 Hosts are sorted by IP. Without `--all`, only alive hosts are listed.
 
