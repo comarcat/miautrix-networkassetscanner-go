@@ -48,6 +48,7 @@ type Range struct {
 	Reach           Reach
 	Addresses       int
 	Alive           int
+	Suspect         int
 	RefusalRatio    float64
 	SuspectRefusals bool
 	DurationMs      int64

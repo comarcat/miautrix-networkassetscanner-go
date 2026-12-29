@@ -43,7 +43,8 @@
       "interfaceIndex": 2,
       "reach": "routed",
       "addresses": 5,
-      "alive": 2,
+      "alive": 1,
+      "suspect": 1,
       "refusalRatio": 0.8,
       "suspectRefusals": true,
       "durationMs": 0,
@@ -98,6 +99,7 @@
       "target": "range2",
       "addresses": 0,
       "alive": 0,
+      "suspect": 0,
       "refusalRatio": 0,
       "suspectRefusals": false,
       "durationMs": 0
