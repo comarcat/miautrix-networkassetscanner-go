@@ -1,4 +1,4 @@
-# mnas-go CLI reference (0.1.0)
+# mnas-go CLI reference (0.1.1)
 
 ```
 mnas-go <command> [arguments] [flags]
@@ -28,7 +28,7 @@ Each target is one of: a single IPv4 address (`10.0.10.5`), a CIDR (`10.0.10.0/2
 ## Commands
 
 ### `mnas-go version`
-Prints `mnas-go 0.1.0 (<os>/<arch>, <go version>)`. With `--format json|xml`, prints the same as a document. Takes `--out` like every other command. `mnas-go <command> --help` prints that command's usage on stdout and exits 0.
+Prints `mnas-go 0.1.1 (<os>/<arch>, <go version>)`. With `--format json|xml`, prints the same as a document. Takes `--out` like every other command. `mnas-go <command> --help` prints that command's usage on stdout and exits 0.
 
 ### `mnas-go interfaces`
 Lists the host's network interfaces: name, index, MAC, type, up/down, IPv4 addresses with prefix, gateways. Shows which LANs/VLANs the host has an address in.
@@ -47,16 +47,20 @@ Reads the host's neighbor table (Windows `GetIpNetTable2`, Linux `/proc/net/arp`
 | `--rate` | `100` | Maximum probes per second, across all methods and ranges |
 | `--concurrency` | `64` | Maximum hosts probed at the same time |
 | `--timeout` | `1000ms` | Per-probe timeout (Go duration) |
+| `--tcp-timeout` | automatic | TCP connect timeout. On Windows, the automatic value is at least `2500ms` because the Windows TCP stack retries refused connections (RST) for about 2 seconds; elsewhere it matches `--timeout`. An explicit positive duration is used as supplied. |
 | `--retries` | `1` | Extra attempts for ICMP and ARP |
 | `--oui-file` | none | IEEE `oui.csv` for vendor names |
-| `--refusal-threshold` | `0.8` | On a routed range, if this fraction or more of all addresses answer only with TCP refusals, those refusals are treated as the firewall answering and the hosts are marked `suspect` |
+| `--refusal-threshold` | `0.8` | Flag a routed range when refusal-only hosts make up this fraction or more of refusal-only plus unanswered hosts (and at least `--refusal-min` of them) |
+| `--refusal-min` | `8` | Minimum number of refusal-only hosts required before a routed range can be flagged; must be at least `1` |
 | `--all` | false | Also list addresses that did not answer |
 | `--redact` | false | Replace IPs, MACs, host names and interface names with placeholders, for posting results publicly |
 | `--format`, `--out` | `json`, stdout | Output |
 
 **Multi-LAN / multi-VLAN.** Pass several ranges in one run. Each range is matched to the interface that reaches it: `onlink` if the host has an address inside the range, otherwise `routed` (the interface of the best route). On-link ranges use ARP, ICMP, TCP and DNS; routed ranges use ICMP, TCP and DNS. Results are grouped by range.
 
-**Liveness.** A host is alive when ARP resolves its MAC, ICMP answers, or a TCP port is open or actively refuses the connection. A refusal alone on a routed range can come from a firewall; see `--refusal-threshold`.
+**Liveness.** A host is alive when ARP resolves its MAC, ICMP answers, or a TCP port is open or actively refuses the connection. A refusal alone on a routed range can come from a firewall; see `--refusal-threshold` and `--refusal-min`.
+
+TCP ports are probed one after another per host. On Windows, a mostly silent `/24` at concurrency 64 with the 12 default ports takes about 2 minutes. The output reports the effective TCP connect timeout as `tcpTimeoutMs`, even when no TCP probe runs.
 
 A failure on one host is recorded as an error with `scope="host"` in its range's `errors` and never stops the scan.
 
@@ -67,7 +71,7 @@ Measures `SendARP` (Windows only) over an on-link range.
 |---|---|---|
 | `--concurrency` | `8,16,32,64,128` | Concurrency levels to try, one run each |
 | `--repeat` | `1` | Runs per level |
-| `--timeout`, `--format`, `--out`, `--redact` | | As in `scan` |
+| `--timeout`, `--tcp-timeout`, `--format`, `--out`, `--redact` | | As in `scan` |
 
 Before each run it reads the neighbor table as a baseline, and reports for each run: total duration, addresses found, baseline entries missed, timeouts, and the average and 95th-percentile call time.
 
@@ -80,7 +84,10 @@ Sends ICMP echo and TCP connect probes at each rate and reports what the host an
 | `--ports` | `22,80,443,445,3389` | TCP ports |
 | `--methods` | `icmp,tcp` | |
 | `--events` | `true` | On Windows, collect `Microsoft-Windows-Windows Defender/Operational` events written during each run, plus the Windows and Defender versions |
-| `--timeout`, `--format`, `--out`, `--redact` | | As in `scan` |
+| `--timeout`, `--tcp-timeout` | | TCP uses its own automatic or explicit timeout; ICMP keeps `--timeout` |
+| `--format`, `--out`, `--redact` | | As in `scan` |
+
+The output's `tcpTimeoutMs` is the effective TCP connect timeout, including when the selected methods contain only ICMP.
 
 ### `mnas-go service <install|start|status|uninstall>` (Windows only)
 Runs a command as a Windows service under a virtual account with a restricted service SID, the way the OpenRMM probe would run. `install` needs an elevated prompt; the service itself never runs elevated.

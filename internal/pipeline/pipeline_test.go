@@ -21,7 +21,7 @@ func TestPipelineRetriesGuardAndOrder(t *testing.T) {
 	}, TCP: func(context.Context, netip.Addr, int, time.Duration, probe.Limiter) (bool, bool, error) {
 		return false, true, nil
 	}, DNS: func(context.Context, netip.Addr, time.Duration) (string, error) { return "", nil }}
-	cfg := Config{Ranges: []RangeInput{{Target: "r", Reach: model.ReachRouted, Addrs: []netip.Addr{netip.MustParseAddr("10.0.0.2"), netip.MustParseAddr("10.0.0.1")}}}, Methods: []string{"arp", "icmp", "tcp"}, Ports: []int{80}, Rate: 1000, Concurrency: 2, Timeout: time.Second, Retries: 2, RefusalThreshold: .8, Probes: p}
+	cfg := Config{Ranges: []RangeInput{{Target: "r", Reach: model.ReachRouted, Addrs: []netip.Addr{netip.MustParseAddr("10.0.0.2"), netip.MustParseAddr("10.0.0.1")}}}, Methods: []string{"arp", "icmp", "tcp"}, Ports: []int{80}, Rate: 1000, Concurrency: 2, Timeout: time.Second, TCPTimeout: 3 * time.Second, Retries: 2, RefusalThreshold: .8, RefusalMin: 1, Probes: p}
 	r, _, err := Run(context.Background(), cfg)
 	if err != nil {
 		t.Fatal(err)
@@ -41,7 +41,7 @@ func TestFailureAndPanicAreIsolated(t *testing.T) {
 		}
 		return 0, false, errors.New("failed")
 	}
-	r, _, err := Run(context.Background(), Config{Ranges: []RangeInput{{Reach: model.ReachOnlink, Addrs: []netip.Addr{netip.MustParseAddr("10.0.0.1"), netip.MustParseAddr("10.0.0.2")}}}, Methods: []string{"icmp"}, Rate: 10, Concurrency: 1, Timeout: time.Second, Probes: p})
+	r, _, err := Run(context.Background(), Config{Ranges: []RangeInput{{Reach: model.ReachOnlink, Addrs: []netip.Addr{netip.MustParseAddr("10.0.0.1"), netip.MustParseAddr("10.0.0.2")}}}, Methods: []string{"icmp"}, Rate: 10, Concurrency: 1, Timeout: time.Second, RefusalMin: 8, Probes: p})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -52,6 +52,54 @@ func TestFailureAndPanicAreIsolated(t *testing.T) {
 		t.Fatalf("panic error missing: %+v", r[0].Errors)
 	}
 }
+
+func TestProbeTimeoutsAreMethodSpecific(t *testing.T) {
+	var arpTimeout, icmpTimeout, tcpTimeout time.Duration
+	p := probe.Defaults()
+	p.ARP = func(_ context.Context, _ netip.Addr, timeout time.Duration, _ probe.Limiter) (string, error) {
+		arpTimeout = timeout
+		return "", nil
+	}
+	p.ICMP = func(_ context.Context, _ netip.Addr, timeout time.Duration, _ probe.Limiter) (time.Duration, bool, error) {
+		icmpTimeout = timeout
+		return 0, false, nil
+	}
+	p.TCP = func(_ context.Context, _ netip.Addr, _ int, timeout time.Duration, _ probe.Limiter) (bool, bool, error) {
+		tcpTimeout = timeout
+		return false, false, nil
+	}
+	c := Config{Ranges: []RangeInput{{Reach: model.ReachOnlink, Addrs: []netip.Addr{netip.MustParseAddr("10.0.0.1")}}}, Methods: []string{"arp", "icmp", "tcp"}, Ports: []int{80}, Rate: 100, Concurrency: 1, Timeout: time.Second, TCPTimeout: 2500 * time.Millisecond, RefusalMin: 8, Probes: p}
+	if _, _, err := Run(context.Background(), c); err != nil {
+		t.Fatal(err)
+	}
+	if arpTimeout != c.Timeout || icmpTimeout != c.Timeout || tcpTimeout != c.TCPTimeout {
+		t.Fatalf("timeouts: arp=%v icmp=%v tcp=%v", arpTimeout, icmpTimeout, tcpTimeout)
+	}
+}
+
+func TestTCPTimeoutValidation(t *testing.T) {
+	base := Config{Rate: 100, Concurrency: 1, Timeout: time.Second, RefusalMin: 8}
+	for _, tc := range []struct {
+		name       string
+		methods    []string
+		tcpTimeout time.Duration
+		wantError  bool
+	}{
+		{"tcp zero", []string{"tcp"}, 0, true},
+		{"tcp negative", []string{"tcp"}, -time.Second, true},
+		{"no tcp zero", []string{"icmp"}, 0, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := base
+			cfg.Methods = tc.methods
+			cfg.TCPTimeout = tc.tcpTimeout
+			_, _, err := Run(context.Background(), cfg)
+			if (err != nil) != tc.wantError {
+				t.Fatalf("Run error = %v, wantError %t", err, tc.wantError)
+			}
+		})
+	}
+}
 func TestArpSkippedRouted(t *testing.T) {
 	var calls atomic.Int32
 	p := probe.Defaults()
@@ -59,7 +107,7 @@ func TestArpSkippedRouted(t *testing.T) {
 		calls.Add(1)
 		return "aa:bb:cc:dd:ee:ff", nil
 	}
-	_, _, err := Run(context.Background(), Config{Ranges: []RangeInput{{Reach: model.ReachRouted, Addrs: []netip.Addr{netip.MustParseAddr("10.0.0.1")}}}, Methods: []string{"arp"}, Rate: 10, Concurrency: 1, Timeout: time.Second, Probes: p})
+	_, _, err := Run(context.Background(), Config{Ranges: []RangeInput{{Reach: model.ReachRouted, Addrs: []netip.Addr{netip.MustParseAddr("10.0.0.1")}}}, Methods: []string{"arp"}, Rate: 10, Concurrency: 1, Timeout: time.Second, RefusalMin: 8, Probes: p})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -75,7 +123,7 @@ func TestArpSkippedWhenNoARP(t *testing.T) {
 		calls.Add(1)
 		return "aa:bb:cc:dd:ee:ff", nil
 	}
-	_, _, err := Run(context.Background(), Config{Ranges: []RangeInput{{Reach: model.ReachOnlink, NoARP: true, Addrs: []netip.Addr{netip.MustParseAddr("127.0.0.1")}}}, Methods: []string{"arp"}, Rate: 10, Concurrency: 1, Timeout: time.Second, Probes: p})
+	_, _, err := Run(context.Background(), Config{Ranges: []RangeInput{{Reach: model.ReachOnlink, NoARP: true, Addrs: []netip.Addr{netip.MustParseAddr("127.0.0.1")}}}, Methods: []string{"arp"}, Rate: 10, Concurrency: 1, Timeout: time.Second, RefusalMin: 8, Probes: p})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -85,7 +133,7 @@ func TestArpSkippedWhenNoARP(t *testing.T) {
 }
 
 func testConfig(ranges []RangeInput, methods []string, p probe.Probes) Config {
-	return Config{Ranges: ranges, Methods: methods, Rate: 10000, Concurrency: 4, Timeout: time.Second, Probes: p}
+	return Config{Ranges: ranges, Methods: methods, Rate: 10000, Concurrency: 4, Timeout: time.Second, TCPTimeout: time.Second, RefusalMin: 8, Probes: p}
 }
 
 func TestConcurrencyCap(t *testing.T) {
@@ -150,8 +198,10 @@ func TestRefusalGuardSemantics(t *testing.T) {
 	}
 	ranges := []RangeInput{{Reach: model.ReachOnlink, Addrs: []netip.Addr{netip.MustParseAddr("10.0.0.1")}}, {Reach: model.ReachRouted, Addrs: []netip.Addr{netip.MustParseAddr("10.0.0.2")}}}
 	c := testConfig(ranges, []string{"tcp"}, p)
+	c.TCPTimeout = time.Second
 	c.Ports = []int{80}
 	c.RefusalThreshold = 0
+	c.RefusalMin = 1
 	r, _, e := Run(context.Background(), c)
 	if e != nil {
 		t.Fatal(e)
@@ -169,6 +219,71 @@ func TestRefusalGuardSemantics(t *testing.T) {
 	}
 	if r[1].SuspectRefusals {
 		t.Fatal("threshold zero without refusals marked suspect")
+	}
+}
+
+func TestRefusalRatioDenominatorAndMinimum(t *testing.T) {
+	tests := []struct {
+		name                          string
+		refused, answered, unanswered int
+		reach                         model.Reach
+		wantRatio                     float64
+		wantSuspect                   bool
+	}{
+		{"ping devices excluded from denominator", 203, 51, 0, model.ReachRouted, 1, true},
+		{"unanswered included in denominator", 1, 0, 200, model.ReachRouted, 1.0 / 201, false},
+		{"minimum blocks one refusal", 1, 0, 0, model.ReachRouted, 1, false},
+		{"below minimum at high ratio", 7, 0, 1, model.ReachRouted, .875, false},
+		{"minimum boundary", 8, 0, 2, model.ReachRouted, .8, true},
+		{"onlink never flagged", 8, 0, 2, model.ReachOnlink, .8, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			addrs := make([]netip.Addr, 0, tt.refused+tt.answered+tt.unanswered)
+			for i := 0; i < tt.refused+tt.answered+tt.unanswered; i++ {
+				addrs = append(addrs, netip.AddrFrom4([4]byte{10, 0, 0, byte(i + 1)}))
+			}
+			p := probe.Defaults()
+			p.ICMP = func(_ context.Context, ip netip.Addr, _ time.Duration, _ probe.Limiter) (time.Duration, bool, error) {
+				n := int(ip.As4()[3])
+				return 0, n > tt.refused && n <= tt.refused+tt.answered, nil
+			}
+			p.TCP = func(_ context.Context, ip netip.Addr, _ int, _ time.Duration, _ probe.Limiter) (bool, bool, error) {
+				return false, int(ip.As4()[3]) <= tt.refused, nil
+			}
+			c := testConfig([]RangeInput{{Reach: tt.reach, Addrs: addrs}}, []string{"icmp", "tcp"}, p)
+			c.Ports = []int{80}
+			c.RefusalThreshold = .8
+			r, _, err := Run(context.Background(), c)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if r[0].RefusalRatio != tt.wantRatio || r[0].SuspectRefusals != tt.wantSuspect {
+				t.Fatalf("ratio=%v suspect=%v, want ratio=%v suspect=%v", r[0].RefusalRatio, r[0].SuspectRefusals, tt.wantRatio, tt.wantSuspect)
+			}
+			if tt.name == "ping devices excluded from denominator" {
+				if len(r[0].Hosts) != 254 {
+					t.Fatalf("alive hosts=%d, want 254", len(r[0].Hosts))
+				}
+				suspect := 0
+				for _, h := range r[0].Hosts {
+					if h.Suspect {
+						suspect++
+					}
+				}
+				if suspect != 203 {
+					t.Fatalf("suspect hosts=%d, want 203", suspect)
+				}
+			}
+		})
+	}
+}
+
+func TestRefusalMinimumMustBePositive(t *testing.T) {
+	c := testConfig(nil, []string{"tcp"}, probe.Defaults())
+	c.RefusalMin = 0
+	if _, _, err := Run(context.Background(), c); err == nil {
+		t.Fatal("expected invalid refusal minimum")
 	}
 }
 func TestArpOnlinkAndUnsupportedOnce(t *testing.T) {

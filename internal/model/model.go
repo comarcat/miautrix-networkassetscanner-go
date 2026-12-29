@@ -27,8 +27,10 @@ type Options struct {
 	Rate             int
 	Concurrency      int
 	TimeoutMs        int
+	TCPTimeoutMs     int
 	Retries          int
 	RefusalThreshold float64
+	RefusalMin       int
 	Redacted         bool
 }
 type ScanReport struct {
@@ -46,6 +48,7 @@ type Range struct {
 	Reach           Reach
 	Addresses       int
 	Alive           int
+	Suspect         int
 	RefusalRatio    float64
 	SuspectRefusals bool
 	DurationMs      int64
@@ -123,6 +126,7 @@ type BenchOptions struct {
 	Rates             []int
 	Ports             []int
 	TimeoutMs         int64
+	TCPTimeoutMs      int64
 	Events            bool
 	Redacted          bool
 }

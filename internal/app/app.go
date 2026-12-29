@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net/netip"
+	"runtime"
 	"sort"
 	"strconv"
 	"strings"
@@ -15,7 +16,9 @@ import (
 	"github.com/comarcat/miautrix-networkassetscanner-go/internal/neighbors"
 	"github.com/comarcat/miautrix-networkassetscanner-go/internal/netif"
 	"github.com/comarcat/miautrix-networkassetscanner-go/internal/pipeline"
+	"github.com/comarcat/miautrix-networkassetscanner-go/internal/probe"
 	"github.com/comarcat/miautrix-networkassetscanner-go/internal/targets"
+	"github.com/comarcat/miautrix-networkassetscanner-go/internal/tcptimeout"
 	"github.com/comarcat/miautrix-networkassetscanner-go/internal/version"
 )
 
@@ -56,11 +59,11 @@ func Neighbors(ctx context.Context, filter, ouiFile string) (any, error) {
 }
 
 type ScanOptions struct {
-	Targets                                                []string
-	TargetsFile, Exclude, Methods, Ports, Timeout, OUIFile string
-	Rate, Concurrency, Retries                             int
-	RefusalThreshold                                       float64
-	All, Redact, AllowLoopback                             bool
+	Targets                                                            []string
+	TargetsFile, Exclude, Methods, Ports, Timeout, TCPTimeout, OUIFile string
+	Rate, Concurrency, Retries, RefusalMin                             int
+	RefusalThreshold                                                   float64
+	All, Redact, AllowLoopback                                         bool
 }
 
 func Scan(ctx context.Context, o ScanOptions) (any, error) {
@@ -75,13 +78,22 @@ func Scan(ctx context.Context, o ScanOptions) (any, error) {
 			return nil, UsageError{fmt.Errorf("invalid method %q", m)}
 		}
 	}
-	if o.Rate <= 0 || o.Concurrency <= 0 || o.Retries < 0 || o.RefusalThreshold < 0 || o.RefusalThreshold > 1 {
+	if o.Rate <= 0 || o.Concurrency <= 0 || o.Retries < 0 || o.RefusalThreshold < 0 || o.RefusalThreshold > 1 || o.RefusalMin < 1 {
 		return nil, UsageError{fmt.Errorf("invalid scan options")}
 	}
 	dur, e := time.ParseDuration(o.Timeout)
 	if e != nil || dur <= 0 {
 		return nil, UsageError{fmt.Errorf("invalid timeout %q", o.Timeout)}
 	}
+	tcpExplicit := o.TCPTimeout != ""
+	var tcpExplicitDuration time.Duration
+	if tcpExplicit {
+		tcpExplicitDuration, e = time.ParseDuration(o.TCPTimeout)
+		if e != nil || tcpExplicitDuration <= 0 {
+			return nil, UsageError{fmt.Errorf("invalid tcp-timeout %q", o.TCPTimeout)}
+		}
+	}
+	tcpDur := tcptimeout.Resolve(runtime.GOOS, dur, tcpExplicitDuration, tcpExplicit)
 	ps, e := parsePorts(o.Ports)
 	if e != nil {
 		return nil, UsageError{e}
@@ -137,19 +149,20 @@ func Scan(ctx context.Context, o ScanOptions) (any, error) {
 		}
 		inputs = append(inputs, pipeline.RangeInput{Target: r.Target, Reach: reach, IfIndex: idx, IfName: name, Addrs: r.Addrs, NoARP: noARP})
 	}
-	results, global, e := pipeline.Run(ctx, pipeline.Config{Ranges: inputs, Methods: methods, Ports: ps, Rate: o.Rate, Concurrency: o.Concurrency, Timeout: dur, Retries: o.Retries, RefusalThreshold: o.RefusalThreshold})
+	results, global, e := pipeline.Run(ctx, pipeline.Config{Ranges: inputs, Methods: methods, Ports: ps, Rate: o.Rate, Concurrency: o.Concurrency, Timeout: dur, TCPTimeout: tcpDur, Retries: o.Retries, RefusalThreshold: o.RefusalThreshold, RefusalMin: o.RefusalMin})
 	if e != nil {
 		return nil, e
 	}
 	h, hostErrors := hostinfo.Current()
 	global = append(global, hostErrors...)
-	report := model.ScanReport{Document: header("scan", start), Host: h, Options: model.Options{Methods: methods, Ports: ps, Rate: o.Rate, Concurrency: o.Concurrency, TimeoutMs: int(dur.Milliseconds()), Retries: o.Retries, RefusalThreshold: o.RefusalThreshold, Redacted: o.Redact}, Errors: global}
+	report := model.ScanReport{Document: header("scan", start), Host: h, Options: model.Options{Methods: methods, Ports: ps, Rate: o.Rate, Concurrency: o.Concurrency, TimeoutMs: int(dur.Milliseconds()), TCPTimeoutMs: int(tcpDur.Milliseconds()), Retries: o.Retries, RefusalThreshold: o.RefusalThreshold, RefusalMin: o.RefusalMin, Redacted: o.Redact}, Errors: global}
 	for _, a := range excluded {
 		report.Excluded = append(report.Excluded, a.String())
 	}
 	identity := map[string]bool{}
 	for _, r := range results {
-		mr := model.Range{Target: r.Input.Target, Interface: r.Input.IfName, InterfaceIndex: r.Input.IfIndex, Reach: r.Input.Reach, Addresses: len(r.Input.Addrs), Alive: len(r.Hosts), RefusalRatio: r.RefusalRatio, SuspectRefusals: r.SuspectRefusals, DurationMs: r.Duration.Milliseconds(), Errors: r.Errors}
+		alive, suspect := rangeHostCounts(r.Hosts, r.SuspectRefusals)
+		mr := model.Range{Target: r.Input.Target, Interface: r.Input.IfName, InterfaceIndex: r.Input.IfIndex, Reach: r.Input.Reach, Addresses: len(r.Input.Addrs), Alive: alive, Suspect: suspect, RefusalRatio: r.RefusalRatio, SuspectRefusals: r.SuspectRefusals, DurationMs: r.Duration.Milliseconds(), Errors: r.Errors}
 		if er, ok := resolveErrors[r.Input.Target]; ok {
 			mr.Errors = append(mr.Errors, er)
 		}
@@ -174,6 +187,18 @@ func Scan(ctx context.Context, o ScanOptions) (any, error) {
 		report.Ranges = append(report.Ranges, mr)
 	}
 	return report, nil
+}
+func rangeHostCounts(hosts []*probe.HostState, suspectRefusals bool) (alive, suspect int) {
+	for _, h := range hosts {
+		if h.Suspect {
+			if suspectRefusals {
+				suspect++
+			}
+			continue
+		}
+		alive++
+	}
+	return alive, suspect
 }
 func sortHostResults(hosts []model.HostResult) {
 	sort.Slice(hosts, func(i, j int) bool {

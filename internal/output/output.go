@@ -49,8 +49,10 @@ type optsJSON struct {
 	Rate             int      `json:"rate"`
 	Concurrency      int      `json:"concurrency"`
 	TimeoutMs        int64    `json:"timeoutMs"`
+	TCPTimeoutMs     int64    `json:"tcpTimeoutMs"`
 	Retries          int      `json:"retries"`
 	RefusalThreshold float64  `json:"refusalThreshold"`
+	RefusalMin       int      `json:"refusalMin"`
 	Redacted         bool     `json:"redacted"`
 }
 type errJSON struct {
@@ -81,6 +83,7 @@ type rangeJSON struct {
 	Reach           model.Reach      `json:"reach,omitempty"`
 	Addresses       int              `json:"addresses"`
 	Alive           int              `json:"alive"`
+	Suspect         int              `json:"suspect"`
 	RefusalRatio    float64          `json:"refusalRatio"`
 	SuspectRefusals bool             `json:"suspectRefusals"`
 	DurationMs      int64            `json:"durationMs"`
@@ -130,6 +133,7 @@ type benchOptsJSON struct {
 	Rates             []int    `json:"rates,omitempty"`
 	Ports             []int    `json:"ports,omitempty"`
 	TimeoutMs         int64    `json:"timeoutMs"`
+	TCPTimeoutMs      int64    `json:"tcpTimeoutMs"`
 	Events            bool     `json:"events"`
 	Redacted          bool     `json:"redacted"`
 }
@@ -229,10 +233,10 @@ func hasString(xs []string, want string) bool {
 }
 func options(o model.Options) optsJSON {
 	o.RefusalThreshold = round(o.RefusalThreshold, 2)
-	return optsJSON{o.Methods, o.Ports, o.Rate, o.Concurrency, int64(o.TimeoutMs), o.Retries, o.RefusalThreshold, o.Redacted}
+	return optsJSON{o.Methods, o.Ports, o.Rate, o.Concurrency, int64(o.TimeoutMs), int64(o.TCPTimeoutMs), o.Retries, o.RefusalThreshold, o.RefusalMin, o.Redacted}
 }
 func boptions(o model.BenchOptions) benchOptsJSON {
-	return benchOptsJSON{o.ConcurrencyLevels, o.Repeat, o.Methods, o.Rates, o.Ports, o.TimeoutMs, o.Events, o.Redacted}
+	return benchOptsJSON{o.ConcurrencyLevels, o.Repeat, o.Methods, o.Rates, o.Ports, o.TimeoutMs, o.TCPTimeoutMs, o.Events, o.Redacted}
 }
 func errorsView(es []model.Error) []errJSON {
 	out := make([]errJSON, 0, len(es))
@@ -253,7 +257,7 @@ func scanView(d model.ScanReport) any {
 			}
 			return hosts[i].IP < hosts[j].IP
 		})
-		q := rangeJSON{r.Target, r.Interface, intp(r.InterfaceIndex), r.Reach, r.Addresses, r.Alive, round(r.RefusalRatio, 2), r.SuspectRefusals, r.DurationMs, []hostResultJSON{}, errorsView(r.Errors)}
+		q := rangeJSON{r.Target, r.Interface, intp(r.InterfaceIndex), r.Reach, r.Addresses, r.Alive, r.Suspect, round(r.RefusalRatio, 2), r.SuspectRefusals, r.DurationMs, []hostResultJSON{}, errorsView(r.Errors)}
 		for _, h := range hosts {
 			q.Hosts = append(q.Hosts, hostResultJSON{h.IP, h.Alive, h.Methods, h.MAC, h.MACPrivate, h.Vendor, h.Hostname, h.Type, intp(h.Confidence), floatp(round(h.RTTMs, 1), h.RTTMs != 0 || hasString(h.Methods, "icmp")), h.OpenPorts, h.RefusedPorts, h.Suspect})
 		}
@@ -669,10 +673,10 @@ func writeXML(w io.Writer, doc any) error {
 	switch d := doc.(type) {
 	case *model.ScanReport:
 		p := hdr(d.Document, d.Host)
-		p = append(p, "methods", list(d.Options.Methods), "ports", list(d.Options.Ports), "rate", strconv.Itoa(d.Options.Rate), "concurrency", strconv.Itoa(d.Options.Concurrency), "timeoutMs", strconv.Itoa(d.Options.TimeoutMs), "retries", strconv.Itoa(d.Options.Retries), "refusalThreshold", strconv.FormatFloat(round(d.Options.RefusalThreshold, 2), 'f', -1, 64), "redacted", strconv.FormatBool(d.Options.Redacted), "excluded", list(d.Excluded))
+		p = append(p, "methods", list(d.Options.Methods), "ports", list(d.Options.Ports), "rate", strconv.Itoa(d.Options.Rate), "concurrency", strconv.Itoa(d.Options.Concurrency), "timeoutMs", strconv.Itoa(d.Options.TimeoutMs), "tcpTimeoutMs", strconv.Itoa(d.Options.TCPTimeoutMs), "retries", strconv.Itoa(d.Options.Retries), "refusalThreshold", strconv.FormatFloat(round(d.Options.RefusalThreshold, 2), 'f', -1, 64), "refusalMin", strconv.Itoa(d.Options.RefusalMin), "redacted", strconv.FormatBool(d.Options.Redacted), "excluded", list(d.Excluded))
 		open(0, "scan", p...)
 		for _, r := range d.Ranges {
-			rp := []string{"target", r.Target, "interface", r.Interface, "interfaceIndex", strconv.Itoa(r.InterfaceIndex), "reach", string(r.Reach), "addresses", strconv.Itoa(r.Addresses), "alive", strconv.Itoa(r.Alive), "refusalRatio", strconv.FormatFloat(round(r.RefusalRatio, 2), 'f', -1, 64), "suspectRefusals", strconv.FormatBool(r.SuspectRefusals), "durationMs", strconv.FormatInt(r.DurationMs, 10)}
+			rp := []string{"target", r.Target, "interface", r.Interface, "interfaceIndex", strconv.Itoa(r.InterfaceIndex), "reach", string(r.Reach), "addresses", strconv.Itoa(r.Addresses), "alive", strconv.Itoa(r.Alive), "suspect", strconv.Itoa(r.Suspect), "refusalRatio", strconv.FormatFloat(round(r.RefusalRatio, 2), 'f', -1, 64), "suspectRefusals", strconv.FormatBool(r.SuspectRefusals), "durationMs", strconv.FormatInt(r.DurationMs, 10)}
 			if len(r.Hosts) == 0 && len(r.Errors) == 0 {
 				noChildrenClose(1, "range", rp)
 				continue
@@ -731,7 +735,7 @@ func writeXML(w io.Writer, doc any) error {
 		}
 	case *model.BenchArpReport:
 		p := hdr(d.Document, d.Host)
-		p = append(p, "kind", string(d.Kind), "target", d.Target, "addresses", strconv.Itoa(d.Addresses), "baseline", strconv.Itoa(d.Baseline), "concurrencyLevels", list(d.Options.ConcurrencyLevels), "repeat", strconv.Itoa(d.Options.Repeat), "timeoutMs", strconv.FormatInt(d.Options.TimeoutMs, 10), "redacted", strconv.FormatBool(d.Options.Redacted))
+		p = append(p, "kind", string(d.Kind), "target", d.Target, "addresses", strconv.Itoa(d.Addresses), "baseline", strconv.Itoa(d.Baseline), "concurrencyLevels", list(d.Options.ConcurrencyLevels), "repeat", strconv.Itoa(d.Options.Repeat), "timeoutMs", strconv.FormatInt(d.Options.TimeoutMs, 10), "tcpTimeoutMs", strconv.FormatInt(d.Options.TCPTimeoutMs, 10), "redacted", strconv.FormatBool(d.Options.Redacted))
 		if len(d.Runs) == 0 && len(d.Errors) == 0 {
 			noChildrenClose(0, "bench", p)
 		} else {
@@ -746,7 +750,7 @@ func writeXML(w io.Writer, doc any) error {
 		}
 	case *model.BenchRateReport:
 		p := hdr(d.Document, d.Host)
-		p = append(p, "kind", string(d.Kind), "targets", d.Targets, "addresses", strconv.Itoa(d.Addresses), "methods", list(d.Options.Methods), "rates", list(d.Options.Rates), "ports", list(d.Options.Ports), "timeoutMs", strconv.FormatInt(d.Options.TimeoutMs, 10), "events", strconv.FormatBool(d.Options.Events), "redacted", strconv.FormatBool(d.Options.Redacted))
+		p = append(p, "kind", string(d.Kind), "targets", d.Targets, "addresses", strconv.Itoa(d.Addresses), "methods", list(d.Options.Methods), "rates", list(d.Options.Rates), "ports", list(d.Options.Ports), "timeoutMs", strconv.FormatInt(d.Options.TimeoutMs, 10), "tcpTimeoutMs", strconv.FormatInt(d.Options.TCPTimeoutMs, 10), "events", strconv.FormatBool(d.Options.Events), "redacted", strconv.FormatBool(d.Options.Redacted))
 		if d.Security != nil {
 			p = append(p, "defenderVersion", d.Security.DefenderVersion, "engineVersion", d.Security.EngineVersion, "signatureVersion", d.Security.SignatureVersion)
 			p = append(p, "realtime", d.Security.Realtime)
