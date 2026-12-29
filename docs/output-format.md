@@ -51,7 +51,7 @@ JSON:
   "ranges": [
     {
       "target": "10.0.10.0/24", "interface": "Ethernet 2", "interfaceIndex": 12, "reach": "onlink",
-      "addresses": 254, "alive": 37, "refusalRatio": 0.0, "suspectRefusals": false, "durationMs": 21000,
+      "addresses": 254, "alive": 37, "suspect": 0, "refusalRatio": 0.0, "suspectRefusals": false, "durationMs": 21000,
       "hosts": [
         { "ip": "10.0.10.5", "alive": true, "methods": ["arp","icmp","tcp"], "mac": "00:15:5d:01:02:03", "macPrivate": false,
           "vendor": "Microsoft Corporation", "hostname": "srv01.lab.local", "type": "WindowsServer", "confidence": 80,
@@ -71,7 +71,7 @@ XML:
       os="windows" osVersion="10.0.26100" arch="amd64" user="tech" elevated="false" admin="false" integrity="medium" restrictedSid="false" service="false"
       methods="arp,icmp,tcp,dns" ports="22,80,443" rate="100" concurrency="64" timeoutMs="1000" tcpTimeoutMs="2500" retries="1" refusalThreshold="0.8" refusalMin="8" redacted="false"
       excluded="10.0.10.1">
-  <range target="10.0.10.0/24" interface="Ethernet 2" interfaceIndex="12" reach="onlink" addresses="254" alive="37" refusalRatio="0" suspectRefusals="false" durationMs="21000">
+  <range target="10.0.10.0/24" interface="Ethernet 2" interfaceIndex="12" reach="onlink" addresses="254" alive="37" suspect="0" refusalRatio="0" suspectRefusals="false" durationMs="21000">
     <host ip="10.0.10.5" alive="true" methods="arp,icmp,tcp" mac="00:15:5d:01:02:03" macPrivate="false" vendor="Microsoft Corporation"
           hostname="srv01.lab.local" type="WindowsServer" confidence="80" rttMs="0.8" openPorts="135,445,3389" refusedPorts="22" suspect="false"/>
     <error scope="host" target="10.0.10.9" method="dns" message="lookup timed out"/>
@@ -85,12 +85,16 @@ XML:
 | `options.tcpTimeoutMs` | Effective TCP connect timeout, reported even when no TCP probe runs; `timeoutMs` continues to apply to ARP, ICMP and DNS |
 | `range.reach` | `onlink` (host has an address in the range; ARP used) or `routed` |
 | `range.addresses` | Addresses probed after exclusions |
+| `range.alive` | Hosts that answered and are counted as real devices; suspect hosts are excluded |
+| `range.suspect` | Answered hosts marked suspect on a range flagged by `suspectRefusals`; zero on unflagged ranges |
 | `range.refusalRatio` | Fraction of refusal-only plus unanswered hosts whose only answer was a TCP refusal |
 | `range.suspectRefusals` | On routed ranges, `refusalRatio` reached `--refusal-threshold` and at least `--refusal-min` hosts answered only with TCP refusals |
 | `host.macPrivate` | The MAC has the locally administered bit set (randomized MAC) |
 | `host.confidence` | 0–100, how sure the type classification is |
 | `host.refusedPorts` | Ports that actively refused the connection |
 | `host.suspect` | Alive only through TCP refusals on a range with `suspectRefusals` |
+
+`host.alive` means the host answered a probe. It remains `true` for suspect hosts, including hosts that answered with a TCP reset. `range.alive` counts non-suspect hosts as real devices, and `range.suspect` counts the suspect hosts separately.
 
 `refusalRatio` is refusal-only hosts divided by refusal-only plus unanswered hosts. Hosts that answered ping or have open ports are excluded from the denominator. A routed range is flagged only when the ratio reaches `refusalThreshold` and at least `refusalMin` refusal-only hosts were found; onlink ranges are never flagged.
 

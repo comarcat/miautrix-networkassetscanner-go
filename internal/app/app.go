@@ -16,6 +16,7 @@ import (
 	"github.com/comarcat/miautrix-networkassetscanner-go/internal/neighbors"
 	"github.com/comarcat/miautrix-networkassetscanner-go/internal/netif"
 	"github.com/comarcat/miautrix-networkassetscanner-go/internal/pipeline"
+	"github.com/comarcat/miautrix-networkassetscanner-go/internal/probe"
 	"github.com/comarcat/miautrix-networkassetscanner-go/internal/targets"
 	"github.com/comarcat/miautrix-networkassetscanner-go/internal/tcptimeout"
 	"github.com/comarcat/miautrix-networkassetscanner-go/internal/version"
@@ -160,7 +161,8 @@ func Scan(ctx context.Context, o ScanOptions) (any, error) {
 	}
 	identity := map[string]bool{}
 	for _, r := range results {
-		mr := model.Range{Target: r.Input.Target, Interface: r.Input.IfName, InterfaceIndex: r.Input.IfIndex, Reach: r.Input.Reach, Addresses: len(r.Input.Addrs), Alive: len(r.Hosts), RefusalRatio: r.RefusalRatio, SuspectRefusals: r.SuspectRefusals, DurationMs: r.Duration.Milliseconds(), Errors: r.Errors}
+		alive, suspect := rangeHostCounts(r.Hosts, r.SuspectRefusals)
+		mr := model.Range{Target: r.Input.Target, Interface: r.Input.IfName, InterfaceIndex: r.Input.IfIndex, Reach: r.Input.Reach, Addresses: len(r.Input.Addrs), Alive: alive, Suspect: suspect, RefusalRatio: r.RefusalRatio, SuspectRefusals: r.SuspectRefusals, DurationMs: r.Duration.Milliseconds(), Errors: r.Errors}
 		if er, ok := resolveErrors[r.Input.Target]; ok {
 			mr.Errors = append(mr.Errors, er)
 		}
@@ -185,6 +187,18 @@ func Scan(ctx context.Context, o ScanOptions) (any, error) {
 		report.Ranges = append(report.Ranges, mr)
 	}
 	return report, nil
+}
+func rangeHostCounts(hosts []*probe.HostState, suspectRefusals bool) (alive, suspect int) {
+	for _, h := range hosts {
+		if h.Suspect {
+			if suspectRefusals {
+				suspect++
+			}
+			continue
+		}
+		alive++
+	}
+	return alive, suspect
 }
 func sortHostResults(hosts []model.HostResult) {
 	sort.Slice(hosts, func(i, j int) bool {

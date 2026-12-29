@@ -83,6 +83,7 @@ type rangeJSON struct {
 	Reach           model.Reach      `json:"reach,omitempty"`
 	Addresses       int              `json:"addresses"`
 	Alive           int              `json:"alive"`
+	Suspect         int              `json:"suspect"`
 	RefusalRatio    float64          `json:"refusalRatio"`
 	SuspectRefusals bool             `json:"suspectRefusals"`
 	DurationMs      int64            `json:"durationMs"`
@@ -256,7 +257,7 @@ func scanView(d model.ScanReport) any {
 			}
 			return hosts[i].IP < hosts[j].IP
 		})
-		q := rangeJSON{r.Target, r.Interface, intp(r.InterfaceIndex), r.Reach, r.Addresses, r.Alive, round(r.RefusalRatio, 2), r.SuspectRefusals, r.DurationMs, []hostResultJSON{}, errorsView(r.Errors)}
+		q := rangeJSON{r.Target, r.Interface, intp(r.InterfaceIndex), r.Reach, r.Addresses, r.Alive, r.Suspect, round(r.RefusalRatio, 2), r.SuspectRefusals, r.DurationMs, []hostResultJSON{}, errorsView(r.Errors)}
 		for _, h := range hosts {
 			q.Hosts = append(q.Hosts, hostResultJSON{h.IP, h.Alive, h.Methods, h.MAC, h.MACPrivate, h.Vendor, h.Hostname, h.Type, intp(h.Confidence), floatp(round(h.RTTMs, 1), h.RTTMs != 0 || hasString(h.Methods, "icmp")), h.OpenPorts, h.RefusedPorts, h.Suspect})
 		}
@@ -675,7 +676,7 @@ func writeXML(w io.Writer, doc any) error {
 		p = append(p, "methods", list(d.Options.Methods), "ports", list(d.Options.Ports), "rate", strconv.Itoa(d.Options.Rate), "concurrency", strconv.Itoa(d.Options.Concurrency), "timeoutMs", strconv.Itoa(d.Options.TimeoutMs), "tcpTimeoutMs", strconv.Itoa(d.Options.TCPTimeoutMs), "retries", strconv.Itoa(d.Options.Retries), "refusalThreshold", strconv.FormatFloat(round(d.Options.RefusalThreshold, 2), 'f', -1, 64), "refusalMin", strconv.Itoa(d.Options.RefusalMin), "redacted", strconv.FormatBool(d.Options.Redacted), "excluded", list(d.Excluded))
 		open(0, "scan", p...)
 		for _, r := range d.Ranges {
-			rp := []string{"target", r.Target, "interface", r.Interface, "interfaceIndex", strconv.Itoa(r.InterfaceIndex), "reach", string(r.Reach), "addresses", strconv.Itoa(r.Addresses), "alive", strconv.Itoa(r.Alive), "refusalRatio", strconv.FormatFloat(round(r.RefusalRatio, 2), 'f', -1, 64), "suspectRefusals", strconv.FormatBool(r.SuspectRefusals), "durationMs", strconv.FormatInt(r.DurationMs, 10)}
+			rp := []string{"target", r.Target, "interface", r.Interface, "interfaceIndex", strconv.Itoa(r.InterfaceIndex), "reach", string(r.Reach), "addresses", strconv.Itoa(r.Addresses), "alive", strconv.Itoa(r.Alive), "suspect", strconv.Itoa(r.Suspect), "refusalRatio", strconv.FormatFloat(round(r.RefusalRatio, 2), 'f', -1, 64), "suspectRefusals", strconv.FormatBool(r.SuspectRefusals), "durationMs", strconv.FormatInt(r.DurationMs, 10)}
 			if len(r.Hosts) == 0 && len(r.Errors) == 0 {
 				noChildrenClose(1, "range", rp)
 				continue
