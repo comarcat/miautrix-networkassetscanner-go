@@ -58,7 +58,7 @@ func Neighbors(ctx context.Context, filter, ouiFile string) (any, error) {
 type ScanOptions struct {
 	Targets                                                []string
 	TargetsFile, Exclude, Methods, Ports, Timeout, OUIFile string
-	Rate, Concurrency, Retries                             int
+	Rate, Concurrency, Retries, RefusalMin                 int
 	RefusalThreshold                                       float64
 	All, Redact, AllowLoopback                             bool
 }
@@ -75,7 +75,7 @@ func Scan(ctx context.Context, o ScanOptions) (any, error) {
 			return nil, UsageError{fmt.Errorf("invalid method %q", m)}
 		}
 	}
-	if o.Rate <= 0 || o.Concurrency <= 0 || o.Retries < 0 || o.RefusalThreshold < 0 || o.RefusalThreshold > 1 {
+	if o.Rate <= 0 || o.Concurrency <= 0 || o.Retries < 0 || o.RefusalThreshold < 0 || o.RefusalThreshold > 1 || o.RefusalMin < 1 {
 		return nil, UsageError{fmt.Errorf("invalid scan options")}
 	}
 	dur, e := time.ParseDuration(o.Timeout)
@@ -137,13 +137,13 @@ func Scan(ctx context.Context, o ScanOptions) (any, error) {
 		}
 		inputs = append(inputs, pipeline.RangeInput{Target: r.Target, Reach: reach, IfIndex: idx, IfName: name, Addrs: r.Addrs, NoARP: noARP})
 	}
-	results, global, e := pipeline.Run(ctx, pipeline.Config{Ranges: inputs, Methods: methods, Ports: ps, Rate: o.Rate, Concurrency: o.Concurrency, Timeout: dur, Retries: o.Retries, RefusalThreshold: o.RefusalThreshold})
+	results, global, e := pipeline.Run(ctx, pipeline.Config{Ranges: inputs, Methods: methods, Ports: ps, Rate: o.Rate, Concurrency: o.Concurrency, Timeout: dur, Retries: o.Retries, RefusalThreshold: o.RefusalThreshold, RefusalMin: o.RefusalMin})
 	if e != nil {
 		return nil, e
 	}
 	h, hostErrors := hostinfo.Current()
 	global = append(global, hostErrors...)
-	report := model.ScanReport{Document: header("scan", start), Host: h, Options: model.Options{Methods: methods, Ports: ps, Rate: o.Rate, Concurrency: o.Concurrency, TimeoutMs: int(dur.Milliseconds()), Retries: o.Retries, RefusalThreshold: o.RefusalThreshold, Redacted: o.Redact}, Errors: global}
+	report := model.ScanReport{Document: header("scan", start), Host: h, Options: model.Options{Methods: methods, Ports: ps, Rate: o.Rate, Concurrency: o.Concurrency, TimeoutMs: int(dur.Milliseconds()), Retries: o.Retries, RefusalThreshold: o.RefusalThreshold, RefusalMin: o.RefusalMin, Redacted: o.Redact}, Errors: global}
 	for _, a := range excluded {
 		report.Excluded = append(report.Excluded, a.String())
 	}

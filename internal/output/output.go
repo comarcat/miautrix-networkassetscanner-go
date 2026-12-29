@@ -51,6 +51,7 @@ type optsJSON struct {
 	TimeoutMs        int64    `json:"timeoutMs"`
 	Retries          int      `json:"retries"`
 	RefusalThreshold float64  `json:"refusalThreshold"`
+	RefusalMin       int      `json:"refusalMin"`
 	Redacted         bool     `json:"redacted"`
 }
 type errJSON struct {
@@ -229,7 +230,7 @@ func hasString(xs []string, want string) bool {
 }
 func options(o model.Options) optsJSON {
 	o.RefusalThreshold = round(o.RefusalThreshold, 2)
-	return optsJSON{o.Methods, o.Ports, o.Rate, o.Concurrency, int64(o.TimeoutMs), o.Retries, o.RefusalThreshold, o.Redacted}
+	return optsJSON{o.Methods, o.Ports, o.Rate, o.Concurrency, int64(o.TimeoutMs), o.Retries, o.RefusalThreshold, o.RefusalMin, o.Redacted}
 }
 func boptions(o model.BenchOptions) benchOptsJSON {
 	return benchOptsJSON{o.ConcurrencyLevels, o.Repeat, o.Methods, o.Rates, o.Ports, o.TimeoutMs, o.Events, o.Redacted}
@@ -669,7 +670,7 @@ func writeXML(w io.Writer, doc any) error {
 	switch d := doc.(type) {
 	case *model.ScanReport:
 		p := hdr(d.Document, d.Host)
-		p = append(p, "methods", list(d.Options.Methods), "ports", list(d.Options.Ports), "rate", strconv.Itoa(d.Options.Rate), "concurrency", strconv.Itoa(d.Options.Concurrency), "timeoutMs", strconv.Itoa(d.Options.TimeoutMs), "retries", strconv.Itoa(d.Options.Retries), "refusalThreshold", strconv.FormatFloat(round(d.Options.RefusalThreshold, 2), 'f', -1, 64), "redacted", strconv.FormatBool(d.Options.Redacted), "excluded", list(d.Excluded))
+		p = append(p, "methods", list(d.Options.Methods), "ports", list(d.Options.Ports), "rate", strconv.Itoa(d.Options.Rate), "concurrency", strconv.Itoa(d.Options.Concurrency), "timeoutMs", strconv.Itoa(d.Options.TimeoutMs), "retries", strconv.Itoa(d.Options.Retries), "refusalThreshold", strconv.FormatFloat(round(d.Options.RefusalThreshold, 2), 'f', -1, 64), "refusalMin", strconv.Itoa(d.Options.RefusalMin), "redacted", strconv.FormatBool(d.Options.Redacted), "excluded", list(d.Excluded))
 		open(0, "scan", p...)
 		for _, r := range d.Ranges {
 			rp := []string{"target", r.Target, "interface", r.Interface, "interfaceIndex", strconv.Itoa(r.InterfaceIndex), "reach", string(r.Reach), "addresses", strconv.Itoa(r.Addresses), "alive", strconv.Itoa(r.Alive), "refusalRatio", strconv.FormatFloat(round(r.RefusalRatio, 2), 'f', -1, 64), "suspectRefusals", strconv.FormatBool(r.SuspectRefusals), "durationMs", strconv.FormatInt(r.DurationMs, 10)}

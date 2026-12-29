@@ -46,7 +46,7 @@ JSON:
   "tool": "mnas-go", "version": "0.1.0", "command": "scan",
   "startedAt": "2026-12-23T02:54:18.123Z", "completedAt": "2026-12-23T02:55:02.456Z", "durationMs": 44333,
   "host": { "os": "windows", "osVersion": "10.0.26100", "arch": "amd64", "user": "tech", "elevated": false, "admin": false, "integrity": "medium", "restrictedSid": false, "service": false },
-  "options": { "methods": ["arp","icmp","tcp","dns"], "ports": [22,80,443], "rate": 100, "concurrency": 64, "timeoutMs": 1000, "retries": 1, "refusalThreshold": 0.8, "redacted": false },
+  "options": { "methods": ["arp","icmp","tcp","dns"], "ports": [22,80,443], "rate": 100, "concurrency": 64, "timeoutMs": 1000, "retries": 1, "refusalThreshold": 0.8, "refusalMin": 8, "redacted": false },
   "excluded": ["10.0.10.1"],
   "ranges": [
     {
@@ -69,7 +69,7 @@ XML:
 ```xml
 <scan tool="mnas-go" version="0.1.0" startedAt="2026-12-23T02:54:18.123Z" completedAt="2026-12-23T02:55:02.456Z" durationMs="44333"
       os="windows" osVersion="10.0.26100" arch="amd64" user="tech" elevated="false" admin="false" integrity="medium" restrictedSid="false" service="false"
-      methods="arp,icmp,tcp,dns" ports="22,80,443" rate="100" concurrency="64" timeoutMs="1000" retries="1" refusalThreshold="0.8" redacted="false"
+      methods="arp,icmp,tcp,dns" ports="22,80,443" rate="100" concurrency="64" timeoutMs="1000" retries="1" refusalThreshold="0.8" refusalMin="8" redacted="false"
       excluded="10.0.10.1">
   <range target="10.0.10.0/24" interface="Ethernet 2" interfaceIndex="12" reach="onlink" addresses="254" alive="37" refusalRatio="0" suspectRefusals="false" durationMs="21000">
     <host ip="10.0.10.5" alive="true" methods="arp,icmp,tcp" mac="00:15:5d:01:02:03" macPrivate="false" vendor="Microsoft Corporation"
@@ -84,12 +84,14 @@ XML:
 |---|---|
 | `range.reach` | `onlink` (host has an address in the range; ARP used) or `routed` |
 | `range.addresses` | Addresses probed after exclusions |
-| `range.refusalRatio` | Fraction of the range's addresses whose only answer was a TCP refusal |
-| `range.suspectRefusals` | `refusalRatio` reached `--refusal-threshold` on a routed range |
+| `range.refusalRatio` | Fraction of refusal-only plus unanswered hosts whose only answer was a TCP refusal |
+| `range.suspectRefusals` | On routed ranges, `refusalRatio` reached `--refusal-threshold` and at least `--refusal-min` hosts answered only with TCP refusals |
 | `host.macPrivate` | The MAC has the locally administered bit set (randomized MAC) |
 | `host.confidence` | 0–100, how sure the type classification is |
 | `host.refusedPorts` | Ports that actively refused the connection |
 | `host.suspect` | Alive only through TCP refusals on a range with `suspectRefusals` |
+
+`refusalRatio` is refusal-only hosts divided by refusal-only plus unanswered hosts. Hosts that answered ping or have open ports are excluded from the denominator. A routed range is flagged only when the ratio reaches `refusalThreshold` and at least `refusalMin` refusal-only hosts were found; onlink ranges are never flagged.
 
 Hosts are sorted by IP. Without `--all`, only alive hosts are listed.
 

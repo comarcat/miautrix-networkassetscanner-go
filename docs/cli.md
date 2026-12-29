@@ -49,14 +49,15 @@ Reads the host's neighbor table (Windows `GetIpNetTable2`, Linux `/proc/net/arp`
 | `--timeout` | `1000ms` | Per-probe timeout (Go duration) |
 | `--retries` | `1` | Extra attempts for ICMP and ARP |
 | `--oui-file` | none | IEEE `oui.csv` for vendor names |
-| `--refusal-threshold` | `0.8` | On a routed range, if this fraction or more of all addresses answer only with TCP refusals, those refusals are treated as the firewall answering and the hosts are marked `suspect` |
+| `--refusal-threshold` | `0.8` | Flag a routed range when refusal-only hosts make up this fraction or more of refusal-only plus unanswered hosts (and at least `--refusal-min` of them) |
+| `--refusal-min` | `8` | Minimum number of refusal-only hosts required before a routed range can be flagged; must be at least `1` |
 | `--all` | false | Also list addresses that did not answer |
 | `--redact` | false | Replace IPs, MACs, host names and interface names with placeholders, for posting results publicly |
 | `--format`, `--out` | `json`, stdout | Output |
 
 **Multi-LAN / multi-VLAN.** Pass several ranges in one run. Each range is matched to the interface that reaches it: `onlink` if the host has an address inside the range, otherwise `routed` (the interface of the best route). On-link ranges use ARP, ICMP, TCP and DNS; routed ranges use ICMP, TCP and DNS. Results are grouped by range.
 
-**Liveness.** A host is alive when ARP resolves its MAC, ICMP answers, or a TCP port is open or actively refuses the connection. A refusal alone on a routed range can come from a firewall; see `--refusal-threshold`.
+**Liveness.** A host is alive when ARP resolves its MAC, ICMP answers, or a TCP port is open or actively refuses the connection. A refusal alone on a routed range can come from a firewall; see `--refusal-threshold` and `--refusal-min`.
 
 A failure on one host is recorded as an error with `scope="host"` in its range's `errors` and never stops the scan.
 

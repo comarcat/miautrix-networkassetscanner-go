@@ -31,6 +31,7 @@ type Config struct {
 	Timeout           time.Duration
 	Retries           int
 	RefusalThreshold  float64
+	RefusalMin        int
 	Probes            probe.Probes
 	Clock             func() time.Time
 }
@@ -61,7 +62,7 @@ func (l limiter) AcquireARP(ctx context.Context) (func(), error) {
 }
 
 func Run(ctx context.Context, cfg Config) ([]RangeResult, []model.Error, error) {
-	if cfg.Rate <= 0 || cfg.Concurrency <= 0 || cfg.Timeout <= 0 || cfg.Retries < 0 || cfg.RefusalThreshold < 0 || cfg.RefusalThreshold > 1 {
+	if cfg.Rate <= 0 || cfg.Concurrency <= 0 || cfg.Timeout <= 0 || cfg.Retries < 0 || cfg.RefusalThreshold < 0 || cfg.RefusalThreshold > 1 || cfg.RefusalMin < 1 {
 		return nil, nil, fmt.Errorf("invalid scan configuration")
 	}
 	if cfg.Clock == nil {
@@ -140,10 +141,11 @@ func Run(ctx context.Context, cfg Config) ([]RangeResult, []model.Error, error) 
 			}
 			rr.Hosts = alive
 			sort.Slice(rr.Unanswered, func(i, j int) bool { return rr.Unanswered[i].Less(rr.Unanswered[j]) })
-			if len(hosts) > 0 {
-				rr.RefusalRatio = float64(refused) / float64(len(hosts))
+			denominator := refused + len(rr.Unanswered)
+			if denominator > 0 {
+				rr.RefusalRatio = float64(refused) / float64(denominator)
 			}
-			if in.Reach == model.ReachRouted && refused > 0 && rr.RefusalRatio >= cfg.RefusalThreshold {
+			if in.Reach == model.ReachRouted && refused >= cfg.RefusalMin && rr.RefusalRatio >= cfg.RefusalThreshold {
 				rr.SuspectRefusals = true
 				for _, h := range alive {
 					if h.OnlyRefusals() {
