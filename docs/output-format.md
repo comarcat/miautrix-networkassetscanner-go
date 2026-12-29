@@ -46,7 +46,7 @@ JSON:
   "tool": "mnas-go", "version": "0.1.0", "command": "scan",
   "startedAt": "2026-12-23T02:54:18.123Z", "completedAt": "2026-12-23T02:55:02.456Z", "durationMs": 44333,
   "host": { "os": "windows", "osVersion": "10.0.26100", "arch": "amd64", "user": "tech", "elevated": false, "admin": false, "integrity": "medium", "restrictedSid": false, "service": false },
-  "options": { "methods": ["arp","icmp","tcp","dns"], "ports": [22,80,443], "rate": 100, "concurrency": 64, "timeoutMs": 1000, "retries": 1, "refusalThreshold": 0.8, "refusalMin": 8, "redacted": false },
+  "options": { "methods": ["arp","icmp","tcp","dns"], "ports": [22,80,443], "rate": 100, "concurrency": 64, "timeoutMs": 1000, "tcpTimeoutMs": 2500, "retries": 1, "refusalThreshold": 0.8, "refusalMin": 8, "redacted": false },
   "excluded": ["10.0.10.1"],
   "ranges": [
     {
@@ -69,7 +69,7 @@ XML:
 ```xml
 <scan tool="mnas-go" version="0.1.0" startedAt="2026-12-23T02:54:18.123Z" completedAt="2026-12-23T02:55:02.456Z" durationMs="44333"
       os="windows" osVersion="10.0.26100" arch="amd64" user="tech" elevated="false" admin="false" integrity="medium" restrictedSid="false" service="false"
-      methods="arp,icmp,tcp,dns" ports="22,80,443" rate="100" concurrency="64" timeoutMs="1000" retries="1" refusalThreshold="0.8" refusalMin="8" redacted="false"
+      methods="arp,icmp,tcp,dns" ports="22,80,443" rate="100" concurrency="64" timeoutMs="1000" tcpTimeoutMs="2500" retries="1" refusalThreshold="0.8" refusalMin="8" redacted="false"
       excluded="10.0.10.1">
   <range target="10.0.10.0/24" interface="Ethernet 2" interfaceIndex="12" reach="onlink" addresses="254" alive="37" refusalRatio="0" suspectRefusals="false" durationMs="21000">
     <host ip="10.0.10.5" alive="true" methods="arp,icmp,tcp" mac="00:15:5d:01:02:03" macPrivate="false" vendor="Microsoft Corporation"
@@ -82,6 +82,7 @@ XML:
 
 | Field | Meaning |
 |---|---|
+| `options.tcpTimeoutMs` | Effective TCP connect timeout, reported even when no TCP probe runs; `timeoutMs` continues to apply to ARP, ICMP and DNS |
 | `range.reach` | `onlink` (host has an address in the range; ARP used) or `routed` |
 | `range.addresses` | Addresses probed after exclusions |
 | `range.refusalRatio` | Fraction of refusal-only plus unanswered hosts whose only answer was a TCP refusal |
@@ -124,7 +125,7 @@ JSON: `"neighbors": [{ "ip", "mac", "interface", "interfaceIndex", "state", "ven
 </bench>
 ```
 
-JSON: `"kind": "arp", "target", "addresses", "baseline", "options": { "concurrencyLevels": [8,16], "repeat": 1, "timeoutMs": 1000, "redacted": false }, "runs": [{ "concurrency", "repeat", "durationMs", "found", "missedBaseline", "timeouts", "avgCallMs", "p95CallMs" }]`. In XML the options are root attributes: `concurrencyLevels="8,16" repeat="1" timeoutMs="1000" redacted="false"`.
+JSON: `"kind": "arp", "target", "addresses", "baseline", "options": { "concurrencyLevels": [8,16], "repeat": 1, "timeoutMs": 1000, "tcpTimeoutMs": 1000, "redacted": false }, "runs": [{ "concurrency", "repeat", "durationMs", "found", "missedBaseline", "timeouts", "avgCallMs", "p95CallMs" }]`. In XML the options are root attributes: `concurrencyLevels="8,16" repeat="1" timeoutMs="1000" tcpTimeoutMs="1000" redacted="false"`.
 
 ## `bench rate`
 
@@ -136,7 +137,7 @@ JSON: `"kind": "arp", "target", "addresses", "baseline", "options": { "concurren
 </bench>
 ```
 
-JSON: `"kind": "rate", "targets", "addresses", "options": { "methods": ["icmp","tcp"], "rates": [100,200,500], "ports": [22,80,443], "timeoutMs": 1000, "events": true, "redacted": false }, "security": { "defenderVersion", "engineVersion", "signatureVersion", "realtime" }, "runs": [{ "method", "rate", "ports", "sent", "answered", "open", "refused", "durationMs", "actualRate", "events" }], "events": [{ "run", "time", "id", "level", "provider", "message" }]`. `run` in an event is the 1-based index of the run it fell in. In XML the options are root attributes (`methods="icmp,tcp" rates="100,200,500" ports="22,80,443" timeoutMs="1000" events="true" redacted="false"`).
+JSON: `"kind": "rate", "targets", "addresses", "options": { "methods": ["icmp","tcp"], "rates": [100,200,500], "ports": [22,80,443], "timeoutMs": 1000, "tcpTimeoutMs": 2500, "events": true, "redacted": false }, "security": { "defenderVersion", "engineVersion", "signatureVersion", "realtime" }, "runs": [{ "method", "rate", "ports", "sent", "answered", "open", "refused", "durationMs", "actualRate", "events" }], "events": [{ "run", "time", "id", "level", "provider", "message" }]`. `run` in an event is the 1-based index of the run it fell in. In XML the options are root attributes (`methods="icmp,tcp" rates="100,200,500" ports="22,80,443" timeoutMs="1000" tcpTimeoutMs="2500" events="true" redacted="false"`).
 
 `durationMs` is the total wall-clock duration of a run, including probe waits. `actualRate` is the number of successfully sent probes divided by the elapsed time between the first and last send timestamps, rounded to one decimal place. ICMP runs omit the `ports` field.
 

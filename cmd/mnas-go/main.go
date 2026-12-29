@@ -115,7 +115,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	var redact *bool
 	var targetsFile, exclude, methods, ports, oui *string
 	var rate, concurrency, retries *int
-	var timeout *string
+	var timeout, tcpTimeout *string
 	var threshold *float64
 	var refusalMin *int
 	var all, allowLoopback *bool
@@ -130,6 +130,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		bPorts = fs.String("ports", "22,80,443,445,3389", "TCP ports")
 		bMethods = fs.String("methods", "icmp,tcp", "probe methods")
 		bTimeout = fs.String("timeout", "1s", "probe timeout")
+		tcpTimeout = fs.String("tcp-timeout", "", "TCP connect timeout (default: automatic)")
 		bCooldown = fs.String("cooldown", "10s", "pause between runs")
 		bEvents = fs.Bool("events", true, "collect Defender events")
 		redact = fs.Bool("redact", false, "redact identifying values")
@@ -150,6 +151,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		rate = fs.Int("rate", 100, "maximum probes per second")
 		concurrency = fs.Int("concurrency", 64, "maximum concurrent hosts")
 		timeout = fs.String("timeout", "1000ms", "per-probe timeout")
+		tcpTimeout = fs.String("tcp-timeout", "", "TCP connect timeout (default: automatic)")
 		retries = fs.Int("retries", 1, "extra ICMP and ARP attempts")
 		oui = fs.String("oui-file", "", "IEEE OUI CSV file")
 		threshold = fs.Float64("refusal-threshold", .8, "routed refusal suspicion threshold")
@@ -226,7 +228,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	case "neighbors":
 		doc, e = app.Neighbors(ctx, *iface, *ouiNeighbor)
 	case "scan":
-		doc, e = app.Scan(ctx, app.ScanOptions{Targets: fs.Args(), TargetsFile: *targetsFile, Exclude: *exclude, Methods: *methods, Ports: *ports, Rate: *rate, Concurrency: *concurrency, Timeout: *timeout, Retries: *retries, OUIFile: *oui, RefusalThreshold: *threshold, RefusalMin: *refusalMin, All: *all, Redact: *redact, AllowLoopback: *allowLoopback})
+		doc, e = app.Scan(ctx, app.ScanOptions{Targets: fs.Args(), TargetsFile: *targetsFile, Exclude: *exclude, Methods: *methods, Ports: *ports, Rate: *rate, Concurrency: *concurrency, Timeout: *timeout, TCPTimeout: *tcpTimeout, Retries: *retries, OUIFile: *oui, RefusalThreshold: *threshold, RefusalMin: *refusalMin, All: *all, Redact: *redact, AllowLoopback: *allowLoopback})
 	case "bench":
 		if benchKind != "arp" && benchKind != "rate" {
 			fmt.Fprintln(stderr, "bench requires arp or rate")
@@ -239,7 +241,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		if benchKind == "arp" && !wasSet(fs, "cooldown") {
 			*bCooldown = "5s"
 		}
-		doc, e = app.Bench(ctx, app.BenchOptions{Kind: benchKind, Targets: fs.Args(), Concurrency: *bConcurrency, Repeat: *bRepeat, Rates: *bRates, Ports: *bPorts, Methods: *bMethods, Timeout: *bTimeout, Cooldown: *bCooldown, Events: *bEvents, Redact: *redact, AllowLoopback: *allowLoopback})
+		doc, e = app.Bench(ctx, app.BenchOptions{Kind: benchKind, Targets: fs.Args(), Concurrency: *bConcurrency, Repeat: *bRepeat, Rates: *bRates, Ports: *bPorts, Methods: *bMethods, Timeout: *bTimeout, TCPTimeout: *tcpTimeout, Cooldown: *bCooldown, Events: *bEvents, Redact: *redact, AllowLoopback: *allowLoopback})
 	default:
 		fmt.Fprintln(stderr, "not implemented yet")
 		return 1
@@ -277,7 +279,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 }
 func moveScanFlags(args []string) []string {
 	bools := map[string]bool{"all": true, "redact": true, "dev-allow-loopback": true}
-	known := map[string]bool{"format": true, "out": true, "targets-file": true, "exclude": true, "methods": true, "ports": true, "rate": true, "concurrency": true, "timeout": true, "retries": true, "oui-file": true, "refusal-threshold": true, "refusal-min": true, "all": true, "redact": true, "dev-allow-loopback": true}
+	known := map[string]bool{"format": true, "out": true, "targets-file": true, "exclude": true, "methods": true, "ports": true, "rate": true, "concurrency": true, "timeout": true, "tcp-timeout": true, "retries": true, "oui-file": true, "refusal-threshold": true, "refusal-min": true, "all": true, "redact": true, "dev-allow-loopback": true}
 	var flags, positional []string
 	for i := 0; i < len(args); i++ {
 		a := args[i]
@@ -318,16 +320,16 @@ func commandUsage(c string) string {
 	case "neighbors":
 		return "mnas-go neighbors [--interface name|index] [--oui-file path] [--format json|xml] [--out path] [--redact]"
 	case "scan":
-		return "mnas-go scan <targets...> [--targets-file path] [--exclude targets] [--methods list] [--ports list] [--rate n] [--concurrency n] [--timeout duration] [--retries n] [--oui-file path] [--refusal-threshold n] [--refusal-min n] [--all] [--redact] [--format json|xml] [--out path]"
+		return "mnas-go scan <targets...> [--targets-file path] [--exclude targets] [--methods list] [--ports list] [--rate n] [--concurrency n] [--timeout duration] [--tcp-timeout duration] [--retries n] [--oui-file path] [--refusal-threshold n] [--refusal-min n] [--all] [--redact] [--format json|xml] [--out path]"
 	case "bench":
-		return "mnas-go bench <arp <cidr>|rate <targets...>> [--concurrency list] [--repeat n] [--rates list] [--ports list] [--methods list] [--timeout duration] [--cooldown duration] [--events] [--redact] [--format json|xml] [--out path]"
+		return "mnas-go bench <arp <cidr>|rate <targets...>> [--concurrency list] [--repeat n] [--rates list] [--ports list] [--methods list] [--timeout duration] [--tcp-timeout duration] [--cooldown duration] [--events] [--redact] [--format json|xml] [--out path]"
 	default:
 		return "mnas-go <command> [arguments] [flags]"
 	}
 }
 func moveBenchFlags(args []string) []string {
 	bools := map[string]bool{"events": true, "redact": true, "dev-allow-loopback": true}
-	known := map[string]bool{"format": true, "out": true, "concurrency": true, "repeat": true, "rates": true, "ports": true, "methods": true, "timeout": true, "cooldown": true, "events": true, "redact": true, "dev-allow-loopback": true}
+	known := map[string]bool{"format": true, "out": true, "concurrency": true, "repeat": true, "rates": true, "ports": true, "methods": true, "timeout": true, "tcp-timeout": true, "cooldown": true, "events": true, "redact": true, "dev-allow-loopback": true}
 	var flags, pos []string
 	for i := 0; i < len(args); i++ {
 		a := args[i]

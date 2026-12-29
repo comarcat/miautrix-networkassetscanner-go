@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net/netip"
+	"runtime"
 	"sort"
 	"strconv"
 	"strings"
@@ -16,6 +17,7 @@ import (
 	"github.com/comarcat/miautrix-networkassetscanner-go/internal/netif"
 	"github.com/comarcat/miautrix-networkassetscanner-go/internal/pipeline"
 	"github.com/comarcat/miautrix-networkassetscanner-go/internal/targets"
+	"github.com/comarcat/miautrix-networkassetscanner-go/internal/tcptimeout"
 	"github.com/comarcat/miautrix-networkassetscanner-go/internal/version"
 )
 
@@ -56,11 +58,11 @@ func Neighbors(ctx context.Context, filter, ouiFile string) (any, error) {
 }
 
 type ScanOptions struct {
-	Targets                                                []string
-	TargetsFile, Exclude, Methods, Ports, Timeout, OUIFile string
-	Rate, Concurrency, Retries, RefusalMin                 int
-	RefusalThreshold                                       float64
-	All, Redact, AllowLoopback                             bool
+	Targets                                                            []string
+	TargetsFile, Exclude, Methods, Ports, Timeout, TCPTimeout, OUIFile string
+	Rate, Concurrency, Retries, RefusalMin                             int
+	RefusalThreshold                                                   float64
+	All, Redact, AllowLoopback                                         bool
 }
 
 func Scan(ctx context.Context, o ScanOptions) (any, error) {
@@ -82,6 +84,15 @@ func Scan(ctx context.Context, o ScanOptions) (any, error) {
 	if e != nil || dur <= 0 {
 		return nil, UsageError{fmt.Errorf("invalid timeout %q", o.Timeout)}
 	}
+	tcpExplicit := o.TCPTimeout != ""
+	var tcpExplicitDuration time.Duration
+	if tcpExplicit {
+		tcpExplicitDuration, e = time.ParseDuration(o.TCPTimeout)
+		if e != nil || tcpExplicitDuration <= 0 {
+			return nil, UsageError{fmt.Errorf("invalid tcp-timeout %q", o.TCPTimeout)}
+		}
+	}
+	tcpDur := tcptimeout.Resolve(runtime.GOOS, dur, tcpExplicitDuration, tcpExplicit)
 	ps, e := parsePorts(o.Ports)
 	if e != nil {
 		return nil, UsageError{e}
@@ -137,13 +148,13 @@ func Scan(ctx context.Context, o ScanOptions) (any, error) {
 		}
 		inputs = append(inputs, pipeline.RangeInput{Target: r.Target, Reach: reach, IfIndex: idx, IfName: name, Addrs: r.Addrs, NoARP: noARP})
 	}
-	results, global, e := pipeline.Run(ctx, pipeline.Config{Ranges: inputs, Methods: methods, Ports: ps, Rate: o.Rate, Concurrency: o.Concurrency, Timeout: dur, Retries: o.Retries, RefusalThreshold: o.RefusalThreshold, RefusalMin: o.RefusalMin})
+	results, global, e := pipeline.Run(ctx, pipeline.Config{Ranges: inputs, Methods: methods, Ports: ps, Rate: o.Rate, Concurrency: o.Concurrency, Timeout: dur, TCPTimeout: tcpDur, Retries: o.Retries, RefusalThreshold: o.RefusalThreshold, RefusalMin: o.RefusalMin})
 	if e != nil {
 		return nil, e
 	}
 	h, hostErrors := hostinfo.Current()
 	global = append(global, hostErrors...)
-	report := model.ScanReport{Document: header("scan", start), Host: h, Options: model.Options{Methods: methods, Ports: ps, Rate: o.Rate, Concurrency: o.Concurrency, TimeoutMs: int(dur.Milliseconds()), Retries: o.Retries, RefusalThreshold: o.RefusalThreshold, RefusalMin: o.RefusalMin, Redacted: o.Redact}, Errors: global}
+	report := model.ScanReport{Document: header("scan", start), Host: h, Options: model.Options{Methods: methods, Ports: ps, Rate: o.Rate, Concurrency: o.Concurrency, TimeoutMs: int(dur.Milliseconds()), TCPTimeoutMs: int(tcpDur.Milliseconds()), Retries: o.Retries, RefusalThreshold: o.RefusalThreshold, RefusalMin: o.RefusalMin, Redacted: o.Redact}, Errors: global}
 	for _, a := range excluded {
 		report.Excluded = append(report.Excluded, a.String())
 	}

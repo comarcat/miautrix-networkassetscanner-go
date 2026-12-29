@@ -8,7 +8,9 @@ import (
 	"github.com/comarcat/miautrix-networkassetscanner-go/internal/model"
 	"github.com/comarcat/miautrix-networkassetscanner-go/internal/neighbors"
 	"github.com/comarcat/miautrix-networkassetscanner-go/internal/netif"
+	"github.com/comarcat/miautrix-networkassetscanner-go/internal/probe"
 	"github.com/comarcat/miautrix-networkassetscanner-go/internal/targets"
+	"github.com/comarcat/miautrix-networkassetscanner-go/internal/tcptimeout"
 	"net/netip"
 	"runtime"
 	"strconv"
@@ -22,7 +24,7 @@ type BenchOptions struct {
 	Concurrency                   string
 	Repeat                        int
 	Rates, Ports, Methods         string
-	Timeout, Cooldown             string
+	Timeout, TCPTimeout, Cooldown string
 	Events, Redact, AllowLoopback bool
 }
 
@@ -35,6 +37,15 @@ func Bench(ctx context.Context, o BenchOptions) (any, error) {
 	if e != nil || dur <= 0 {
 		return nil, UsageError{fmt.Errorf("invalid timeout")}
 	}
+	tcpExplicit := o.TCPTimeout != ""
+	var tcpExplicitDuration time.Duration
+	if tcpExplicit {
+		tcpExplicitDuration, e = time.ParseDuration(o.TCPTimeout)
+		if e != nil || tcpExplicitDuration <= 0 {
+			return nil, UsageError{fmt.Errorf("invalid tcp-timeout")}
+		}
+	}
+	tcpDur := tcptimeout.Resolve(runtime.GOOS, dur, tcpExplicitDuration, tcpExplicit)
 	cool, e := time.ParseDuration(o.Cooldown)
 	if e != nil || cool < 0 {
 		return nil, UsageError{fmt.Errorf("invalid cooldown")}
@@ -67,7 +78,7 @@ func Bench(ctx context.Context, o BenchOptions) (any, error) {
 		if o.Repeat < 1 {
 			return nil, UsageError{fmt.Errorf("repeat must be positive")}
 		}
-		rep := model.BenchArpReport{Document: header("bench", start), Host: h, Kind: model.BenchARP, Target: rs[0].Target, Addresses: len(addrs), Options: model.BenchOptions{ConcurrencyLevels: levels, Repeat: o.Repeat, TimeoutMs: dur.Milliseconds(), Redacted: o.Redact}, Errors: append([]model.Error{}, hostErrors...)}
+		rep := model.BenchArpReport{Document: header("bench", start), Host: h, Kind: model.BenchARP, Target: rs[0].Target, Addresses: len(addrs), Options: model.BenchOptions{ConcurrencyLevels: levels, Repeat: o.Repeat, TimeoutMs: dur.Milliseconds(), TCPTimeoutMs: tcpDur.Milliseconds(), Redacted: o.Redact}, Errors: append([]model.Error{}, hostErrors...)}
 		for _, n := range levels {
 			for i := 1; i <= o.Repeat; i++ {
 				if ctx.Err() != nil {
@@ -121,7 +132,7 @@ func Bench(ctx context.Context, o BenchOptions) (any, error) {
 	if pe = bench.ValidateRate(methods, rates, ports); pe != nil {
 		return nil, UsageError{pe}
 	}
-	rep := model.BenchRateReport{Document: header("bench", start), Host: h, Kind: model.BenchRate, Targets: strings.Join(o.Targets, ","), Addresses: len(addrs), Options: model.BenchOptions{Methods: methods, Rates: rates, Ports: ports, TimeoutMs: dur.Milliseconds(), Events: o.Events, Redacted: o.Redact}, Errors: append([]model.Error{}, hostErrors...)}
+	rep := model.BenchRateReport{Document: header("bench", start), Host: h, Kind: model.BenchRate, Targets: strings.Join(o.Targets, ","), Addresses: len(addrs), Options: model.BenchOptions{Methods: methods, Rates: rates, Ports: ports, TimeoutMs: dur.Milliseconds(), TCPTimeoutMs: tcpDur.Milliseconds(), Events: o.Events, Redacted: o.Redact}, Errors: append([]model.Error{}, hostErrors...)}
 	if runtime.GOOS == "windows" {
 		sec, errs := windowsSecurity()
 		rep.Security = sec
@@ -135,7 +146,7 @@ func Bench(ctx context.Context, o BenchOptions) (any, error) {
 				break
 			}
 			beg := time.Now().UTC()
-			r, errs := bench.Rate(ctx, m, n, addrs, ports, dur)
+			r, errs := runBenchRate(ctx, m, n, addrs, ports, dur, tcpDur, bench.RateProbeFuncs{ICMP: probe.ICMP, TCP: probe.TCP})
 			rep.Runs = append(rep.Runs, r)
 			rep.Errors = append(rep.Errors, errs...)
 			if !waitCooldown(ctx, cool) {
@@ -169,6 +180,14 @@ func Bench(ctx context.Context, o BenchOptions) (any, error) {
 	rep.DurationMs = time.Since(start).Milliseconds()
 	return rep, nil
 }
+
+func runBenchRate(ctx context.Context, method string, rateN int, addrs []netip.Addr, ports []int, timeout, tcpTimeout time.Duration, probes bench.RateProbeFuncs) (model.BenchRateRun, []model.Error) {
+	if method == "tcp" {
+		timeout = tcpTimeout
+	}
+	return bench.RateWith(ctx, method, rateN, addrs, ports, timeout, probes)
+}
+
 func waitCooldown(ctx context.Context, d time.Duration) bool {
 	if d <= 0 {
 		return ctx.Err() == nil

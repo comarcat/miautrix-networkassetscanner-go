@@ -29,6 +29,7 @@ type Config struct {
 	Ports             []int
 	Rate, Concurrency int
 	Timeout           time.Duration
+	TCPTimeout        time.Duration
 	Retries           int
 	RefusalThreshold  float64
 	RefusalMin        int
@@ -64,6 +65,9 @@ func (l limiter) AcquireARP(ctx context.Context) (func(), error) {
 func Run(ctx context.Context, cfg Config) ([]RangeResult, []model.Error, error) {
 	if cfg.Rate <= 0 || cfg.Concurrency <= 0 || cfg.Timeout <= 0 || cfg.Retries < 0 || cfg.RefusalThreshold < 0 || cfg.RefusalThreshold > 1 || cfg.RefusalMin < 1 {
 		return nil, nil, fmt.Errorf("invalid scan configuration")
+	}
+	if cfg.TCPTimeout <= 0 && enabledMethod(cfg.Methods, model.MethodTCP) {
+		return nil, nil, fmt.Errorf("invalid scan configuration: TCP timeout must be positive")
 	}
 	if cfg.Clock == nil {
 		cfg.Clock = time.Now
@@ -161,16 +165,17 @@ func Run(ctx context.Context, cfg Config) ([]RangeResult, []model.Error, error) 
 	return out, global, nil
 }
 
-func runHost(ctx context.Context, c Config, in RangeInput, l probe.Limiter, h *probe.HostState, gm *sync.Mutex, global *[]model.Error, arpOnce, icmpOnce *sync.Once, arpDisabled, icmpDisabled *atomic.Bool) {
-	enabled := func(m string) bool {
-		for _, x := range c.Methods {
-			if x == m {
-				return true
-			}
+func enabledMethod(methods []string, method string) bool {
+	for _, m := range methods {
+		if m == method {
+			return true
 		}
-		return false
 	}
-	if enabled(model.MethodARP) && in.Reach == model.ReachOnlink && !in.NoARP && !arpDisabled.Load() {
+	return false
+}
+
+func runHost(ctx context.Context, c Config, in RangeInput, l probe.Limiter, h *probe.HostState, gm *sync.Mutex, global *[]model.Error, arpOnce, icmpOnce *sync.Once, arpDisabled, icmpDisabled *atomic.Bool) {
+	if enabledMethod(c.Methods, model.MethodARP) && in.Reach == model.ReachOnlink && !in.NoARP && !arpDisabled.Load() {
 		for a := 0; a <= c.Retries; a++ {
 			s, e := c.Probes.ARP(ctx, h.IP, c.Timeout, l)
 			if errors.Is(e, probe.ErrNotSupported) {
@@ -198,7 +203,7 @@ func runHost(ctx context.Context, c Config, in RangeInput, l probe.Limiter, h *p
 			}
 		}
 	}
-	if enabled(model.MethodICMP) && !icmpDisabled.Load() {
+	if enabledMethod(c.Methods, model.MethodICMP) && !icmpDisabled.Load() {
 		for a := 0; a <= c.Retries; a++ {
 			d, ok, e := c.Probes.ICMP(ctx, h.IP, c.Timeout, l)
 			if errors.Is(e, probe.ErrNotSupported) {
@@ -225,12 +230,12 @@ func runHost(ctx context.Context, c Config, in RangeInput, l probe.Limiter, h *p
 			}
 		}
 	}
-	if enabled(model.MethodTCP) {
+	if enabledMethod(c.Methods, model.MethodTCP) {
 		for _, p := range c.Ports {
 			if ctx.Err() != nil {
 				return
 			}
-			open, ref, e := c.Probes.TCP(ctx, h.IP, p, c.Timeout, l)
+			open, ref, e := c.Probes.TCP(ctx, h.IP, p, c.TCPTimeout, l)
 			if e != nil {
 				if ctx.Err() != nil {
 					return
@@ -244,7 +249,7 @@ func runHost(ctx context.Context, c Config, in RangeInput, l probe.Limiter, h *p
 			}
 		}
 	}
-	if enabled(model.MethodDNS) && h.Alive() {
+	if enabledMethod(c.Methods, model.MethodDNS) && h.Alive() {
 		name, e := c.Probes.DNS(ctx, h.IP, c.Timeout)
 		if e != nil && ctx.Err() == nil {
 			h.AddError(model.MethodDNS, e.Error())
