@@ -26,7 +26,7 @@
     "rates": [
       100
     ],
-    "timeoutMs": 0,
+    "timeoutMs": 1000,
     "tcpTimeoutMs": 1000,
     "events": true,
     "redacted": true

@@ -76,6 +76,30 @@ func TestProbeTimeoutsAreMethodSpecific(t *testing.T) {
 		t.Fatalf("timeouts: arp=%v icmp=%v tcp=%v", arpTimeout, icmpTimeout, tcpTimeout)
 	}
 }
+
+func TestTCPTimeoutValidation(t *testing.T) {
+	base := Config{Rate: 100, Concurrency: 1, Timeout: time.Second}
+	for _, tc := range []struct {
+		name       string
+		methods    []string
+		tcpTimeout time.Duration
+		wantError  bool
+	}{
+		{"tcp zero", []string{"tcp"}, 0, true},
+		{"tcp negative", []string{"tcp"}, -time.Second, true},
+		{"no tcp zero", []string{"icmp"}, 0, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := base
+			cfg.Methods = tc.methods
+			cfg.TCPTimeout = tc.tcpTimeout
+			_, _, err := Run(context.Background(), cfg)
+			if (err != nil) != tc.wantError {
+				t.Fatalf("Run error = %v, wantError %t", err, tc.wantError)
+			}
+		})
+	}
+}
 func TestArpSkippedRouted(t *testing.T) {
 	var calls atomic.Int32
 	p := probe.Defaults()

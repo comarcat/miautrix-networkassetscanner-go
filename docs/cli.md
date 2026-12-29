@@ -59,6 +59,8 @@ Reads the host's neighbor table (Windows `GetIpNetTable2`, Linux `/proc/net/arp`
 
 **Liveness.** A host is alive when ARP resolves its MAC, ICMP answers, or a TCP port is open or actively refuses the connection. A refusal alone on a routed range can come from a firewall; see `--refusal-threshold`.
 
+TCP ports are probed one after another per host. On Windows, a silent address can therefore cost about ports × `tcp-timeout` (about 30 seconds with the 12 default ports); concurrency hides most of that wait. The output reports the effective TCP connect timeout as `tcpTimeoutMs`, even when no TCP probe runs.
+
 A failure on one host is recorded as an error with `scope="host"` in its range's `errors` and never stops the scan.
 
 ### `mnas-go bench arp <cidr>`
@@ -83,6 +85,8 @@ Sends ICMP echo and TCP connect probes at each rate and reports what the host an
 | `--events` | `true` | On Windows, collect `Microsoft-Windows-Windows Defender/Operational` events written during each run, plus the Windows and Defender versions |
 | `--timeout`, `--tcp-timeout` | | TCP uses its own automatic or explicit timeout; ICMP keeps `--timeout` |
 | `--format`, `--out`, `--redact` | | As in `scan` |
+
+The output's `tcpTimeoutMs` is the effective TCP connect timeout, including when the selected methods contain only ICMP.
 
 ### `mnas-go service <install|start|status|uninstall>` (Windows only)
 Runs a command as a Windows service under a virtual account with a restricted service SID, the way the OpenRMM probe would run. `install` needs an elevated prompt; the service itself never runs elevated.

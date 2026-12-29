@@ -82,7 +82,7 @@ XML:
 
 | Field | Meaning |
 |---|---|
-| `options.tcpTimeoutMs` | Effective timeout for TCP connects; `timeoutMs` continues to apply to ARP, ICMP and DNS |
+| `options.tcpTimeoutMs` | Effective TCP connect timeout, reported even when no TCP probe runs; `timeoutMs` continues to apply to ARP, ICMP and DNS |
 | `range.reach` | `onlink` (host has an address in the range; ARP used) or `routed` |
 | `range.addresses` | Addresses probed after exclusions |
 | `range.refusalRatio` | Fraction of the range's addresses whose only answer was a TCP refusal |

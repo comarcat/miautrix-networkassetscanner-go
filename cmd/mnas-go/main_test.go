@@ -118,7 +118,7 @@ func TestUsageAndAtomicOutput(t *testing.T) {
 		args     []string
 		want     int
 		contains string
-	}{{"bad format", []string{"version", "--format", "yaml"}, 2, "Usage:"}, {"invalid rate", []string{"scan", "127.0.0.1", "--rate", "0"}, 2, "Usage:"}, {"invalid tcp timeout", []string{"scan", "127.0.0.1", "--tcp-timeout", "0s"}, 2, "invalid tcp-timeout"}, {"invalid bench tcp timeout", []string{"bench", "rate", "127.0.0.1", "--tcp-timeout", "0s"}, 2, "invalid tcp-timeout"}, {"public target", []string{"scan", "8.8.8.8"}, 2, "public address"}, {"help", []string{"scan", "--help"}, 0, "Usage:"}}
+	}{{"bad format", []string{"version", "--format", "yaml"}, 2, "Usage:"}, {"invalid rate", []string{"scan", "127.0.0.1", "--rate", "0"}, 2, "Usage:"}, {"invalid tcp timeout", []string{"scan", "127.0.0.1", "--tcp-timeout", "0s"}, 2, "invalid tcp-timeout"}, {"unparsable tcp timeout", []string{"scan", "127.0.0.1", "--tcp-timeout", "abc"}, 2, "invalid tcp-timeout"}, {"invalid bench tcp timeout", []string{"bench", "rate", "127.0.0.1", "--tcp-timeout", "0s"}, 2, "invalid tcp-timeout"}, {"public target", []string{"scan", "8.8.8.8"}, 2, "public address"}, {"help", []string{"scan", "--help"}, 0, "Usage:"}}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			var out, stderr bytes.Buffer

@@ -173,15 +173,7 @@ func enabledMethod(methods []string, method string) bool {
 }
 
 func runHost(ctx context.Context, c Config, in RangeInput, l probe.Limiter, h *probe.HostState, gm *sync.Mutex, global *[]model.Error, arpOnce, icmpOnce *sync.Once, arpDisabled, icmpDisabled *atomic.Bool) {
-	enabled := func(m string) bool {
-		for _, x := range c.Methods {
-			if x == m {
-				return true
-			}
-		}
-		return false
-	}
-	if enabled(model.MethodARP) && in.Reach == model.ReachOnlink && !in.NoARP && !arpDisabled.Load() {
+	if enabledMethod(c.Methods, model.MethodARP) && in.Reach == model.ReachOnlink && !in.NoARP && !arpDisabled.Load() {
 		for a := 0; a <= c.Retries; a++ {
 			s, e := c.Probes.ARP(ctx, h.IP, c.Timeout, l)
 			if errors.Is(e, probe.ErrNotSupported) {
@@ -209,7 +201,7 @@ func runHost(ctx context.Context, c Config, in RangeInput, l probe.Limiter, h *p
 			}
 		}
 	}
-	if enabled(model.MethodICMP) && !icmpDisabled.Load() {
+	if enabledMethod(c.Methods, model.MethodICMP) && !icmpDisabled.Load() {
 		for a := 0; a <= c.Retries; a++ {
 			d, ok, e := c.Probes.ICMP(ctx, h.IP, c.Timeout, l)
 			if errors.Is(e, probe.ErrNotSupported) {
@@ -236,7 +228,7 @@ func runHost(ctx context.Context, c Config, in RangeInput, l probe.Limiter, h *p
 			}
 		}
 	}
-	if enabled(model.MethodTCP) {
+	if enabledMethod(c.Methods, model.MethodTCP) {
 		for _, p := range c.Ports {
 			if ctx.Err() != nil {
 				return
@@ -255,7 +247,7 @@ func runHost(ctx context.Context, c Config, in RangeInput, l probe.Limiter, h *p
 			}
 		}
 	}
-	if enabled(model.MethodDNS) && h.Alive() {
+	if enabledMethod(c.Methods, model.MethodDNS) && h.Alive() {
 		name, e := c.Probes.DNS(ctx, h.IP, c.Timeout)
 		if e != nil && ctx.Err() == nil {
 			h.AddError(model.MethodDNS, e.Error())

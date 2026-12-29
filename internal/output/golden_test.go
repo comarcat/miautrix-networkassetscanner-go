@@ -31,7 +31,7 @@ func fixtures() map[string]any {
 	arp := &model.BenchArpReport{Document: arpcmd, Host: host, Kind: model.BenchARP, Target: "10.0.0.0/24", Addresses: 254, Baseline: 37, Options: model.BenchOptions{ConcurrencyLevels: []int{8}, Repeat: 1, TimeoutMs: 1000, TCPTimeoutMs: 1000}, Runs: []model.BenchArpRun{{Concurrency: 8, Repeat: 1, DurationMs: 1000, Found: 37, AvgCallMs: 0.84, P95CallMs: 10.85}}}
 	ratecmd := base
 	ratecmd.Command = "bench"
-	rate := &model.BenchRateReport{Document: ratecmd, Host: host, Kind: model.BenchRate, Targets: "10.0.0.0/24", Addresses: 254, Options: model.BenchOptions{Methods: []string{"icmp"}, Rates: []int{100}, TCPTimeoutMs: 1000, Events: true}, Runs: []model.BenchRateRun{{Method: "icmp", Rate: 100, Sent: 254, Answered: 12, ActualRate: 97.65}}, Events: []model.BenchEvent{{Run: 1, Time: t, ID: 42, Level: "warning", Message: "event detail"}}}
+	rate := &model.BenchRateReport{Document: ratecmd, Host: host, Kind: model.BenchRate, Targets: "10.0.0.0/24", Addresses: 254, Options: model.BenchOptions{Methods: []string{"icmp"}, Rates: []int{100}, TimeoutMs: 1000, TCPTimeoutMs: 1000, Events: true}, Runs: []model.BenchRateRun{{Method: "icmp", Rate: 100, Sent: 254, Answered: 12, ActualRate: 97.65}}, Events: []model.BenchEvent{{Run: 1, Time: t, ID: 42, Level: "warning", Message: "event detail"}}}
 	return map[string]any{"version": model.VersionReport{Tool: "mnas-go", Version: "0.1.0", OS: "linux", Arch: "amd64", Go: "go1.27.5"}, "scan": scan, "interfaces": iface, "neighbors": neighbors, "bench-arp": arp, "bench-rate": rate, "scan-redacted": mustRedact(scan), "bench-rate-redacted": mustRedact(rate)}
 }
 func mustRedact(v any) any {
