@@ -1,4 +1,4 @@
-# mnas-go output format (0.1.0)
+# mnas-go output format (0.1.1)
 
 Every command prints one document, in JSON (default) or XML (`--format xml`). Both carry the same data.
 
@@ -43,7 +43,7 @@ JSON:
 
 ```json
 {
-  "tool": "mnas-go", "version": "0.1.0", "command": "scan",
+  "tool": "mnas-go", "version": "0.1.1", "command": "scan",
   "startedAt": "2026-12-23T02:54:18.123Z", "completedAt": "2026-12-23T02:55:02.456Z", "durationMs": 44333,
   "host": { "os": "windows", "osVersion": "10.0.26100", "arch": "amd64", "user": "tech", "elevated": false, "admin": false, "integrity": "medium", "restrictedSid": false, "service": false },
   "options": { "methods": ["arp","icmp","tcp","dns"], "ports": [22,80,443], "rate": 100, "concurrency": 64, "timeoutMs": 1000, "tcpTimeoutMs": 2500, "retries": 1, "refusalThreshold": 0.8, "refusalMin": 8, "redacted": false },
@@ -67,7 +67,7 @@ JSON:
 XML:
 
 ```xml
-<scan tool="mnas-go" version="0.1.0" startedAt="2026-12-23T02:54:18.123Z" completedAt="2026-12-23T02:55:02.456Z" durationMs="44333"
+<scan tool="mnas-go" version="0.1.1" startedAt="2026-12-23T02:54:18.123Z" completedAt="2026-12-23T02:55:02.456Z" durationMs="44333"
       os="windows" osVersion="10.0.26100" arch="amd64" user="tech" elevated="false" admin="false" integrity="medium" restrictedSid="false" service="false"
       methods="arp,icmp,tcp,dns" ports="22,80,443" rate="100" concurrency="64" timeoutMs="1000" tcpTimeoutMs="2500" retries="1" refusalThreshold="0.8" refusalMin="8" redacted="false"
       excluded="10.0.10.1">
@@ -103,7 +103,7 @@ Hosts are sorted by IP. Without `--all`, only alive hosts are listed.
 ## `interfaces`
 
 ```xml
-<interfaces tool="mnas-go" version="0.1.0" ... os="windows" ...>
+<interfaces tool="mnas-go" version="0.1.1" ... os="windows" ...>
   <interface name="Ethernet 2" index="12" mac="00:15:5d:01:02:03" type="ethernet" up="true" ipv4="10.0.10.2/24,10.0.11.2/24" gateways="10.0.10.1" mtu="1500"/>
 </interfaces>
 ```
@@ -113,7 +113,7 @@ JSON: `"interfaces": [{ "name", "index", "mac", "type", "up", "ipv4": ["10.0.10.
 ## `neighbors`
 
 ```xml
-<neighbors tool="mnas-go" version="0.1.0" ...>
+<neighbors tool="mnas-go" version="0.1.1" ...>
   <neighbor ip="10.0.10.5" mac="00:15:5d:01:02:03" interface="Ethernet 2" interfaceIndex="12" state="reachable" vendor="Microsoft Corporation"/>
 </neighbors>
 ```
@@ -148,10 +148,10 @@ JSON: `"kind": "rate", "targets", "addresses", "options": { "methods": ["icmp","
 ## `version`
 
 ```xml
-<version tool="mnas-go" version="0.1.0" os="windows" arch="amd64" go="go1.27.5"/>
+<version tool="mnas-go" version="0.1.1" os="windows" arch="amd64" go="go1.27.5"/>
 ```
 
-`version` has no header fields, no `host` block and no `options`. JSON: `{ "tool": "mnas-go", "version": "0.1.0", "os": "windows", "arch": "amd64", "go": "go1.27.5" }`.
+`version` has no header fields, no `host` block and no `options`. JSON: `{ "tool": "mnas-go", "version": "0.1.1", "os": "windows", "arch": "amd64", "go": "go1.27.5" }`.
 
 ## Redaction (`--redact`)
 

@@ -1,4 +1,4 @@
-# mnas-go CLI reference (0.1.0)
+# mnas-go CLI reference (0.1.1)
 
 ```
 mnas-go <command> [arguments] [flags]
@@ -28,7 +28,7 @@ Each target is one of: a single IPv4 address (`10.0.10.5`), a CIDR (`10.0.10.0/2
 ## Commands
 
 ### `mnas-go version`
-Prints `mnas-go 0.1.0 (<os>/<arch>, <go version>)`. With `--format json|xml`, prints the same as a document. Takes `--out` like every other command. `mnas-go <command> --help` prints that command's usage on stdout and exits 0.
+Prints `mnas-go 0.1.1 (<os>/<arch>, <go version>)`. With `--format json|xml`, prints the same as a document. Takes `--out` like every other command. `mnas-go <command> --help` prints that command's usage on stdout and exits 0.
 
 ### `mnas-go interfaces`
 Lists the host's network interfaces: name, index, MAC, type, up/down, IPv4 addresses with prefix, gateways. Shows which LANs/VLANs the host has an address in.

@@ -23,7 +23,7 @@ func TestDispatch(t *testing.T) {
 	}{
 		{"unknown", []string{"nope"}, 2, "Usage:"},
 		{"version", []string{"version"}, 0, "mnas-go "},
-		{"xml", []string{"version", "--format", "xml"}, 0, fmt.Sprintf(`<version tool="mnas-go" version="0.1.0" os="%s" arch="%s" go="%s"/>`, runtime.GOOS, runtime.GOARCH, runtime.Version())},
+		{"xml", []string{"version", "--format", "xml"}, 0, fmt.Sprintf(`<version tool="mnas-go" version="0.1.1" os="%s" arch="%s" go="%s"/>`, runtime.GOOS, runtime.GOARCH, runtime.Version())},
 		{"bad format", []string{"version", "--format", "yaml"}, 2, "Usage:"},
 	}
 	for _, tt := range tests {

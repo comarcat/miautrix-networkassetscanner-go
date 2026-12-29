@@ -1,4 +1,4 @@
-# mnas-go 0.1.0: Windows evaluation results (OpenRMM RFC #412)
+# mnas-go 0.1.x: Windows evaluation results (OpenRMM RFC #412)
 
 These are answers, with measurements, to the three questions the maintainer asked in
 openrmm-project/openrmm#412 (comment 7975343977). Every run was on a lab network that
@@ -57,7 +57,7 @@ Observations:
 - **Unused addresses dominate the sweep time.** `SendARP` blocks for about 3–4 s on an unused address, which is Windows' own ARP retry timing. Duration is roughly (unused addresses × ~3.6 s) / concurrency.
 - **Concurrency did not change the result on this network.** Up to 128 found the same hosts, within ±1, which is normal churn. The one baseline miss at 64 did not repeat.
 - **Under the restricted service account,** concurrency 16 found 31 hosts in 56.7 s and 64 found 31 in 16.5 s. That matches the interactive runs.
-- **We have not measured a /22.** By extrapolation, about 4 × 227 unused addresses at concurrency 64 is about 55 s, and at 128 about 28 s.
+- **We have not measured a /22.** Multiplying the /24 times by four gives about 67 s for a nearly empty /22 at concurrency 64, and about 33 s at 128. (0.1.0 of this document said 55 s and 28 s; corrected after the maintainer's review.)
 
 Suggested default: concurrency 64 for a /24. Raise it toward 128 for a /22. Report
 `found` against the neighbor-table baseline so that a lossy run is visible.
@@ -82,10 +82,12 @@ Observations:
 
 ## The maintainer's concern: firewalls that refuse on behalf of unused addresses
 
-On both routed VLANs, through the lab's inter-VLAN firewall, we observed **0 refusals**. `refusalRatio`
-was 0, `suspectRefusals` was false, and no host was marked suspect. mnas-go still guards against this case:
-- For each routed range, it computes refusal-only addresses ÷ probed addresses.
-- At or above 0.8 (`--refusal-threshold`), it sets `suspectRefusals` and marks the refusal-only hosts `suspect=true`, so they are not counted as real devices.
+> **Corrected in 0.1.1.** The "0 refusals" below was caused by the 1 s probe timeout, which is shorter than Windows' retry
+> after a refused connect. See [0.1.1 follow-up](#011-follow-up-2026-12-28).
+
+In 0.1.0, on both routed VLANs, through the lab's inter-VLAN firewall, we observed **0 refusals** with the 1 s timeout. `refusalRatio`
+was 0, `suspectRefusals` was false, and no host was marked suspect. The 0.1.0 guard computed refusal-only addresses ÷ probed
+addresses; 0.1.1 changes this (see below).
 
 ## Multi-VLAN scan
 
@@ -119,8 +121,56 @@ mnas-go service start --name mnas-go-eval
 mnas-go service uninstall --name mnas-go-eval
 ```
 
-Known gaps for 0.1.1:
-- `answered` for TCP runs;
+## 0.1.1 follow-up (2026-12-28)
+
+The maintainer reviewed the code and the numbers ([#412 comment 8133808308](https://github.com/openrmm-project/openrmm/issues/412#issuecomment-8133808308)) and raised three points. All three were correct and are fixed in 0.1.1.
+
+### The 1 s timeout hid the TCP refusals
+
+On Windows, a refused connect is not reported right away: the stack retries the SYN for about 2 s first. Go turns those retries off only for loopback, so the loopback tests did not show it. The 0.1.0 default timeout was 1 s, so a refusal was counted as no answer.
+
+`bench rate <VLAN B> <VLAN C> --methods tcp --rates 100 --ports 22,80,443` with the 0.1.0 binary, run on the same two routed VLANs:
+
+| Timeout | Sent | Open | Refused | Duration | Defender events |
+|---|---|---|---|---|---|
+| 1 s | 1,524 | 29 | **0** | 16.2 s | 0 |
+| 3 s | 1,524 | 29 | **26** | 18.2 s | 0 |
+
+A follow-up `scan --methods icmp,tcp --ports 22,80,443 --timeout 3000ms` showed that **every refusal came from a host that also answers ICMP**:
+
+| Range | Alive | Hosts with a refused port | Refusal-only addresses |
+|---|---|---|---|
+| VLAN B | 16 | 12 | 0 |
+| VLAN C | 3 | 3 | 0 |
+
+So on our routed VLANs the firewall does **not** send refusals on behalf of unused addresses. The refusals are real hosts closing ports.
+
+**Fix in 0.1.1:** a separate `--tcp-timeout` on `scan` and `bench rate`. By default it is max(`--timeout`, 2.5 s) on Windows and `--timeout` elsewhere. The value used is reported as `tcpTimeoutMs`. The cost: TCP ports are probed one after another per host, so a silent address costs about ports × 2.5 s on Windows.
+
+### The refusal guard
+
+- **Ratio:** 0.1.1 computes refusal-only ÷ (refusal-only + unanswered), so hosts that answer ping or have open ports no longer dilute it. In the maintainer's example (51 ping hosts, 203 firewall refusals), the ratio is now 1.0 instead of 0.799.
+- **Minimum sample:** a range is flagged only with at least `--refusal-min` refusal-only hosts (default 8), so a single real device that only refuses is not flagged.
+- **Counts:** range `alive` now counts only non-suspect hosts, and a new per-range `suspect` count lists the rest. Suspect hosts are still listed, with `suspect=true`.
+
+### Re-run with 0.1.1 defaults
+
+`scan <VLAN B> <VLAN C>` (default methods, 12 ports, `tcpTimeoutMs` 2500, `refusalMin` 8), Windows Server 2025, interactive:
+
+| Range | Reach | Alive | Suspect | Hosts with a refused port | Refusal-only | Refusal ratio |
+|---|---|---|---|---|---|---|
+| VLAN B | routed | 16 | 0 | 13 | 0 | 0 |
+| VLAN C | routed | 3 | 0 | 3 | 0 | 0 |
+
+Both ranges ran in parallel in 256.6 s (0.1.0 at 1 s: about 57 s per range). VLAN B found 16 hosts instead of 14 because the longer timeout catches slow hosts.
+
+### Firewall alerts
+
+The inter-VLAN firewall raised no scan or DoS alert for any of these runs, at 100, 200 or 500 probes/s. The owner has run the same tool profile across VLANs with more than 1,000 devices at 100 concurrent requests without firewall alerts.
+
+## Known gaps after 0.1.1
+
+- `answered` for TCP runs in `bench rate`;
 - a /22 measurement;
 - other EDR products;
-- SNMP, which is not part of 0.1.0.
+- SNMP, which is not part of 0.1.x.
