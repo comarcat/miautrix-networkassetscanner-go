@@ -23,7 +23,7 @@ func TestWriterErrorsNewlineAndRounding(t *testing.T) {
 	if err := Write(&opts, "json", &model.ScanReport{}); err != nil {
 		t.Fatal(err)
 	}
-	for _, field := range []string{`"rate": 0`, `"concurrency": 0`, `"timeoutMs": 0`, `"retries": 0`, `"refusalThreshold": 0`, `"redacted": false`} {
+	for _, field := range []string{`"rate": 0`, `"concurrency": 0`, `"timeoutMs": 0`, `"retries": 0`, `"refusalThreshold": 0`, `"refusalMin": 0`, `"redacted": false`} {
 		if !strings.Contains(opts.String(), field) {
 			t.Errorf("option missing: %s", field)
 		}

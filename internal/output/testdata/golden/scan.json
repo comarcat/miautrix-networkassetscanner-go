@@ -29,6 +29,7 @@
     "timeoutMs": 1000,
     "retries": 0,
     "refusalThreshold": 0.8,
+    "refusalMin": 8,
     "redacted": false
   },
   "excluded": [

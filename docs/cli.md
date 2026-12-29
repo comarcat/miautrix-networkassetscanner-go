@@ -49,7 +49,8 @@ Reads the host's neighbor table (Windows `GetIpNetTable2`, Linux `/proc/net/arp`
 | `--timeout` | `1000ms` | Per-probe timeout (Go duration) |
 | `--retries` | `1` | Extra attempts for ICMP and ARP |
 | `--oui-file` | none | IEEE `oui.csv` for vendor names |
-| `--refusal-threshold` | `0.8` | On a routed range, if this fraction or more of all addresses answer only with TCP refusals, those refusals are treated as the firewall answering and the hosts are marked `suspect` |
+| `--refusal-threshold` | `0.8` | On a routed range, if this fraction or more of refusal-only plus unanswered hosts answer only with TCP refusals, those refusals are treated as the firewall answering and the hosts are marked `suspect` |
+| `--refusal-min` | `8` | Minimum number of refusal-only hosts required before a routed range can be flagged; must be at least `1` |
 | `--all` | false | Also list addresses that did not answer |
 | `--redact` | false | Replace IPs, MACs, host names and interface names with placeholders, for posting results publicly |
 | `--format`, `--out` | `json`, stdout | Output |
