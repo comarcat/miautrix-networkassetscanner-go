@@ -117,6 +117,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	var rate, concurrency, retries *int
 	var timeout, tcpTimeout *string
 	var threshold *float64
+	var refusalMin *int
 	var all, allowLoopback *bool
 	var benchKind string
 	var bConcurrency, bRates, bPorts, bMethods, bTimeout, bCooldown *string
@@ -154,6 +155,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		retries = fs.Int("retries", 1, "extra ICMP and ARP attempts")
 		oui = fs.String("oui-file", "", "IEEE OUI CSV file")
 		threshold = fs.Float64("refusal-threshold", .8, "routed refusal suspicion threshold")
+		refusalMin = fs.Int("refusal-min", 8, "minimum refusal-only hosts for routed refusal suspicion")
 		all = fs.Bool("all", false, "include unanswered addresses")
 		redact = fs.Bool("redact", false, "redact identifying values")
 		allowLoopback = fs.Bool("dev-allow-loopback", false, "allow loopback targets for local development")
@@ -226,7 +228,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	case "neighbors":
 		doc, e = app.Neighbors(ctx, *iface, *ouiNeighbor)
 	case "scan":
-		doc, e = app.Scan(ctx, app.ScanOptions{Targets: fs.Args(), TargetsFile: *targetsFile, Exclude: *exclude, Methods: *methods, Ports: *ports, Rate: *rate, Concurrency: *concurrency, Timeout: *timeout, TCPTimeout: *tcpTimeout, Retries: *retries, OUIFile: *oui, RefusalThreshold: *threshold, All: *all, Redact: *redact, AllowLoopback: *allowLoopback})
+		doc, e = app.Scan(ctx, app.ScanOptions{Targets: fs.Args(), TargetsFile: *targetsFile, Exclude: *exclude, Methods: *methods, Ports: *ports, Rate: *rate, Concurrency: *concurrency, Timeout: *timeout, TCPTimeout: *tcpTimeout, Retries: *retries, OUIFile: *oui, RefusalThreshold: *threshold, RefusalMin: *refusalMin, All: *all, Redact: *redact, AllowLoopback: *allowLoopback})
 	case "bench":
 		if benchKind != "arp" && benchKind != "rate" {
 			fmt.Fprintln(stderr, "bench requires arp or rate")
@@ -277,7 +279,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 }
 func moveScanFlags(args []string) []string {
 	bools := map[string]bool{"all": true, "redact": true, "dev-allow-loopback": true}
-	known := map[string]bool{"format": true, "out": true, "targets-file": true, "exclude": true, "methods": true, "ports": true, "rate": true, "concurrency": true, "timeout": true, "tcp-timeout": true, "retries": true, "oui-file": true, "refusal-threshold": true, "all": true, "redact": true, "dev-allow-loopback": true}
+	known := map[string]bool{"format": true, "out": true, "targets-file": true, "exclude": true, "methods": true, "ports": true, "rate": true, "concurrency": true, "timeout": true, "tcp-timeout": true, "retries": true, "oui-file": true, "refusal-threshold": true, "refusal-min": true, "all": true, "redact": true, "dev-allow-loopback": true}
 	var flags, positional []string
 	for i := 0; i < len(args); i++ {
 		a := args[i]
@@ -318,7 +320,7 @@ func commandUsage(c string) string {
 	case "neighbors":
 		return "mnas-go neighbors [--interface name|index] [--oui-file path] [--format json|xml] [--out path] [--redact]"
 	case "scan":
-		return "mnas-go scan <targets...> [--targets-file path] [--exclude targets] [--methods list] [--ports list] [--rate n] [--concurrency n] [--timeout duration] [--tcp-timeout duration] [--retries n] [--oui-file path] [--refusal-threshold n] [--all] [--redact] [--format json|xml] [--out path]"
+		return "mnas-go scan <targets...> [--targets-file path] [--exclude targets] [--methods list] [--ports list] [--rate n] [--concurrency n] [--timeout duration] [--tcp-timeout duration] [--retries n] [--oui-file path] [--refusal-threshold n] [--refusal-min n] [--all] [--redact] [--format json|xml] [--out path]"
 	case "bench":
 		return "mnas-go bench <arp <cidr>|rate <targets...>> [--concurrency list] [--repeat n] [--rates list] [--ports list] [--methods list] [--timeout duration] [--tcp-timeout duration] [--cooldown duration] [--events] [--redact] [--format json|xml] [--out path]"
 	default:

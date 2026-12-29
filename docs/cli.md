@@ -50,16 +50,17 @@ Reads the host's neighbor table (Windows `GetIpNetTable2`, Linux `/proc/net/arp`
 | `--tcp-timeout` | automatic | TCP connect timeout. On Windows, the automatic value is at least `2500ms` because the Windows TCP stack retries refused connections (RST) for about 2 seconds; elsewhere it matches `--timeout`. An explicit positive duration is used as supplied. |
 | `--retries` | `1` | Extra attempts for ICMP and ARP |
 | `--oui-file` | none | IEEE `oui.csv` for vendor names |
-| `--refusal-threshold` | `0.8` | On a routed range, if this fraction or more of all addresses answer only with TCP refusals, those refusals are treated as the firewall answering and the hosts are marked `suspect` |
+| `--refusal-threshold` | `0.8` | Flag a routed range when refusal-only hosts make up this fraction or more of refusal-only plus unanswered hosts (and at least `--refusal-min` of them) |
+| `--refusal-min` | `8` | Minimum number of refusal-only hosts required before a routed range can be flagged; must be at least `1` |
 | `--all` | false | Also list addresses that did not answer |
 | `--redact` | false | Replace IPs, MACs, host names and interface names with placeholders, for posting results publicly |
 | `--format`, `--out` | `json`, stdout | Output |
 
 **Multi-LAN / multi-VLAN.** Pass several ranges in one run. Each range is matched to the interface that reaches it: `onlink` if the host has an address inside the range, otherwise `routed` (the interface of the best route). On-link ranges use ARP, ICMP, TCP and DNS; routed ranges use ICMP, TCP and DNS. Results are grouped by range.
 
-**Liveness.** A host is alive when ARP resolves its MAC, ICMP answers, or a TCP port is open or actively refuses the connection. A refusal alone on a routed range can come from a firewall; see `--refusal-threshold`.
+**Liveness.** A host is alive when ARP resolves its MAC, ICMP answers, or a TCP port is open or actively refuses the connection. A refusal alone on a routed range can come from a firewall; see `--refusal-threshold` and `--refusal-min`.
 
-TCP ports are probed one after another per host. On Windows, a silent address can therefore cost about ports × `tcp-timeout` (about 30 seconds with the 12 default ports); concurrency hides most of that wait. The output reports the effective TCP connect timeout as `tcpTimeoutMs`, even when no TCP probe runs.
+TCP ports are probed one after another per host. On Windows, a mostly silent `/24` at concurrency 64 with the 12 default ports takes about 2 minutes. The output reports the effective TCP connect timeout as `tcpTimeoutMs`, even when no TCP probe runs.
 
 A failure on one host is recorded as an error with `scope="host"` in its range's `errors` and never stops the scan.
 

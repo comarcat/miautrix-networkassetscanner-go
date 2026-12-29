@@ -30,6 +30,7 @@
     "tcpTimeoutMs": 2500,
     "retries": 0,
     "refusalThreshold": 0.8,
+    "refusalMin": 8,
     "redacted": true
   },
   "excluded": [

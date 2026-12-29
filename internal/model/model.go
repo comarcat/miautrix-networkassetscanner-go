@@ -30,6 +30,7 @@ type Options struct {
 	TCPTimeoutMs     int
 	Retries          int
 	RefusalThreshold float64
+	RefusalMin       int
 	Redacted         bool
 }
 type ScanReport struct {

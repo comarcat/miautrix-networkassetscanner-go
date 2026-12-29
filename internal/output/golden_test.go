@@ -20,7 +20,7 @@ func fixtures() map[string]any {
 	t := time.Date(2026, 12, 23, 2, 54, 18, 123000000, time.UTC)
 	base := model.Document{Tool: "mnas-go", Version: "0.1.0", Command: "scan", StartedAt: t, CompletedAt: t.Add(time.Second), DurationMs: 1000}
 	host := model.Host{OS: "linux", OSVersion: "6.1", Arch: "amd64", User: "tech"}
-	scan := &model.ScanReport{Document: base, Host: host, Options: model.Options{Methods: []string{"arp", "icmp"}, Ports: []int{22, 80}, Rate: 100, Concurrency: 4, TimeoutMs: 1000, TCPTimeoutMs: 2500, RefusalThreshold: .8}, Excluded: []string{"10.0.0.2"}, Ranges: []model.Range{
+	scan := &model.ScanReport{Document: base, Host: host, Options: model.Options{Methods: []string{"arp", "icmp"}, Ports: []int{22, 80}, Rate: 100, Concurrency: 4, TimeoutMs: 1000, TCPTimeoutMs: 2500, RefusalThreshold: .8, RefusalMin: 8}, Excluded: []string{"10.0.0.2"}, Ranges: []model.Range{
 		{Target: "10.0.0.0/24", Interface: "eth0", InterfaceIndex: 2, Reach: model.ReachRouted, Addresses: 5, Alive: 2, RefusalRatio: .8, SuspectRefusals: true, Hosts: []model.HostResult{{IP: "10.0.0.10", Alive: true, Methods: []string{"arp"}, MAC: "00:15:5d:01:02:03", Hostname: "srv10", Vendor: "Microsoft", Type: "WindowsServer", Confidence: 80, RTTMs: .84, OpenPorts: []int{22}, RefusedPorts: []int{80}, MACPrivate: true, Suspect: true}, {IP: "10.0.0.3", Alive: true, Methods: []string{"icmp"}, MAC: "00:15:5d:01:02:04", Hostname: "srv3", Vendor: "Microsoft", Type: "VirtualMachine", Confidence: 50}}, Errors: []model.Error{{Scope: model.ScopeHost, Target: "10.0.0.9", Method: "dns", Message: "lookup failed for srv10 at 10.0.0.10"}}},
 		{Target: "10.0.1.0/24"},
 	}}
